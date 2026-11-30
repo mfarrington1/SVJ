@@ -214,6 +214,23 @@ so every point runs with seed 1).
 Worth knowing if you ever diff two NPZs and expect zeros. `fit_raw.py` re-fit
 from the same raw events *is* exactly reproducible — zero difference.
 
+### Distinct seeds per grid point
+
+Seed 1 at every point means neighbouring grid points share their random-number
+stream, so their statistical fluctuations are correlated rather than
+independent. To give every grid point its own seeds, set in `[simulation]`:
+
+```
+per_point_seeds = 1
+```
+
+The cfg of grid point `i` (its flat index over the whole grid, the same
+whichever Condor slice runs it) then gets
+`seed_offset = 4 * i + attempt`, with `attempt = 0` for the first run and
+1 to 3 for the crash retries of [raw-store.md](raw-store.md). Point 0 keeps
+seed 1, so a one-point scan is unaffected. The default, `0`, leaves the
+behaviour above unchanged.
+
 ## Condor array jobs
 
 Submit files live in [`condor/`](../condor/); the full lxplus walkthrough,

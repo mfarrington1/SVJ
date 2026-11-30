@@ -226,6 +226,59 @@ def fit_mvn_corr(X):
 _SEED_RETRIES = 3
 _SEED_STRIDE = 7919          # prime, so successive attempts are far apart
 
+# Largest value PYTHIA accepts for Random:seed.
+_PYTHIA_SEED_MAX = 900_000_000
+
+
+def pythia_seed(worker_index, seed_offset, n_workers):
+    """
+    PYTHIA Random:seed of one generator thread, as svj_regression.cc computes it.
+
+    worker_index : 0-based index of the generator thread, in [0, n_workers)
+    seed_offset  : the cfg key `seed_offset`
+    n_workers    : the cfg key `nWorkers` (generator threads per grid point)
+    """
+    return worker_index + 1 + seed_offset * n_workers
+
+
+def point_seed_offset(point_index, attempt, n_workers=1, per_point_seeds=False):
+    """
+    The `seed_offset` written into the generator cfg for one attempt at one
+    grid point.
+
+    point_index     : flat index of the grid point over the WHOLE grid, i.e.
+                      the same number whichever Condor slice runs the point
+    attempt         : 0 for the first run of the point, 1.._SEED_RETRIES for
+                      the crash retries
+    n_workers       : generator threads per grid point (cfg key `nWorkers`);
+                      only used to check the seed range
+    per_point_seeds : False (default) reproduces the historical scheme, in
+                      which the offset depends on the attempt alone and every
+                      grid point therefore generates from the same seeds.
+                      True gives each (point, attempt) pair its own offset.
+
+    With per_point_seeds the offsets of one point are consecutive,
+    point_index * (_SEED_RETRIES + 1) + attempt, so distinct pairs never share
+    an offset, and pythia_seed() maps distinct (offset, worker) pairs to
+    distinct seeds.  Point 0, attempt 0 keeps offset 0 in both schemes.
+
+    Raises ValueError when the largest seed of the attempt would exceed
+    PYTHIA's limit: PYTHIA does not wrap such a seed, it rejects the setting
+    and keeps its default, which would bring the collisions back.
+    """
+    if per_point_seeds:
+        seed_offset = point_index * (_SEED_RETRIES + 1) + attempt
+    else:
+        seed_offset = attempt * _SEED_STRIDE
+
+    largest_seed = pythia_seed(n_workers - 1, seed_offset, n_workers)
+    if largest_seed > _PYTHIA_SEED_MAX:
+        raise ValueError(
+            f"grid point {point_index}, attempt {attempt}: PYTHIA seed "
+            f"{largest_seed} exceeds the maximum {_PYTHIA_SEED_MAX} "
+            f"(seed_offset {seed_offset}, nWorkers {n_workers})")
+    return seed_offset
+
 
 def write_point_cfg(path, point_params, nEvent, nWorkers, tsv_file,
                     seed_offset=0):
@@ -290,7 +343,11 @@ def _worker(args):
     Run one grid point.
 
     args = (task_id, grid_indices, point_params, nEvent, nWorkers_inner,
-            obs_selection, save_raw, binary_path, raw_selection)
+            obs_selection, save_raw, binary_path, raw_selection,
+            per_point_seeds)
+
+    task_id is the flat index of the point over the whole grid; with
+    per_point_seeds it also selects the PYTHIA seeds (point_seed_offset).
 
     Returns
     -------
@@ -299,7 +356,7 @@ def _worker(args):
     """
     (task_id, grid_indices, point_params,
      nEvent, nWorkers_inner, obs_selection, save_raw, binary_path,
-     raw_selection) = args
+     raw_selection, per_point_seeds) = args
 
     # tempfile.gettempdir() honours $TMPDIR.  Batch systems point that at
     # job-private scratch (HTCondor does so on lxplus), whereas worker-node
@@ -316,7 +373,10 @@ def _worker(args):
         # problem, and a new seed would only hide it.
         for attempt in range(_SEED_RETRIES + 1):
             write_point_cfg(temp_cfg, point_params, nEvent, nWorkers_inner,
-                            temp_tsv, seed_offset=attempt * _SEED_STRIDE)
+                            temp_tsv,
+                            seed_offset=point_seed_offset(
+                                task_id, attempt, nWorkers_inner,
+                                per_point_seeds))
             proc = subprocess.run([binary_path, temp_cfg],
                                   capture_output=True, text=True)
             # Capture C++ peak RSS immediately after binary exits
@@ -558,6 +618,9 @@ def main():
     nWorkers_inn = int(sp_.get('nWorkers',             1))
     n_outer      = int(sp_.get('n_outer_workers',     32))
     chk_every    = int(sp_.get('checkpoint_every',   200))
+    # Off by default: every grid point then generates from the same PYTHIA
+    # seeds, as every scan so far has.  See point_seed_offset().
+    per_point_seeds = bool(int(sp_.get('per_point_seeds', 0)))
 
     # ── Observable selection ─────────────────────────────────────────────────────
     if args.obs is not None:
@@ -643,7 +706,7 @@ def main():
         task_id = flat_idx
         tasks.append((task_id, gidx, point_params,
                       nEvent, nWorkers_inn, obs_selection, save_raw, binary_path,
-                      raw_selection))
+                      raw_selection, per_point_seeds))
 
     n_todo  = len(tasks)
     job_str = f"job {job_index}/{n_jobs-1}  " if n_jobs > 1 else ""
@@ -657,6 +720,8 @@ def main():
           f"(obs: {obs_offsets[-1]}, corr: {n_corr})")
     print(f"  To do:      {n_todo}  (already done: {n_preloaded})")
     print(f"  Events/pt:  {nEvent}")
+    print(f"  Seeds:      "
+          f"{'distinct per grid point' if per_point_seeds else 'same at every grid point'}")
     if save_raw:
         print(f"  --save-raw: {len(raw_selection)} observables -> raw store")
         print(f"    {raw_selection}")

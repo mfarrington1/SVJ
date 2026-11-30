@@ -12,6 +12,10 @@ Covers:
   - fit_mvn_corr(): R_upper has the correct length K*(K-1)//2; values lie in
     [-1, 1]; uncorrelated data yields near-zero off-diagonals; correlated data
     recovers the embedded correlation.
+  - point_seed_offset() / pythia_seed() / write_point_cfg(): the default scheme
+    is unchanged (same seeds at every grid point, same cfg text); the opt-in
+    per-point scheme gives every (point, attempt, thread) its own PYTHIA seed
+    and refuses seeds PYTHIA would reject.
 
 No PYTHIA binary is required.
 """
@@ -21,7 +25,8 @@ import textwrap
 import numpy as np
 import pytest
 
-from scan_svj import read_scan_cfg, resolve_point, fit_mvn_corr
+from scan_svj import (read_scan_cfg, resolve_point, fit_mvn_corr,
+                      point_seed_offset, pythia_seed, write_point_cfg)
 
 
 # ── read_scan_cfg ──────────────────────────────────────────────────────────────
@@ -265,3 +270,93 @@ class TestFitMvnCorr:
         X = rng.standard_normal((200, 1))
         R_upper = fit_mvn_corr(X)
         assert len(R_upper) == 0
+
+
+# ── PYTHIA seeds per grid point ────────────────────────────────────────────────
+
+class TestPointSeeds:
+    """
+    The numbers below are hand calculations from the two rules
+        seed        = worker_index + 1 + seed_offset * n_workers   (svj_regression.cc)
+        seed_offset = point_index * 4 + attempt                    (per-point scheme,
+                                                                    1 run + 3 retries)
+    and never come from calling the code under test.
+    """
+
+    def test_per_point_seeds_are_pairwise_distinct(self):
+        """Property: with per-point seeds, no two (point, attempt, thread)
+        triples share a PYTHIA seed.  Integers, so the comparison is exact.
+        Catches seed_offset = point_index + attempt, where point 0 retry 1
+        would replay point 1's first run."""
+        n_workers = 3
+        seeds = [pythia_seed(worker_index,
+                             point_seed_offset(point_index, attempt, n_workers,
+                                               per_point_seeds=True),
+                             n_workers)
+                 for point_index in range(200)
+                 for attempt in range(4)
+                 for worker_index in range(n_workers)]
+        assert len(set(seeds)) == 200 * 4 * 3
+
+    def test_anchor_hand_computed_seed(self):
+        """Anchor: point 5, attempt 2, 3 threads, thread 2.
+        seed_offset = 5*4 + 2 = 22; seed = 2 + 1 + 22*3 = 69."""
+        seed_offset = point_seed_offset(5, 2, 3, per_point_seeds=True)
+        assert seed_offset == 22
+        assert pythia_seed(2, seed_offset, 3) == 69
+
+    def test_first_point_first_attempt_keeps_seed_one(self):
+        """Edge: point 0, attempt 0 has seed 1 in both schemes, so a one-point
+        scan (the smoke test) generates the same events with the option on."""
+        for per_point_seeds in (False, True):
+            seed_offset = point_seed_offset(0, 0, 1, per_point_seeds=per_point_seeds)
+            assert seed_offset == 0
+            assert pythia_seed(0, seed_offset, 1) == 1
+
+    def test_default_scheme_ignores_the_point(self):
+        """Anchor for the default: the offset is attempt * 7919 at every grid
+        point (0, 7919, 15838, 23757), as before the option existed.  Catches
+        the per-point formula leaking into the default."""
+        for point_index in (0, 1, 17, 16383):
+            offsets = [point_seed_offset(point_index, attempt, 1)
+                       for attempt in range(4)]
+            assert offsets == [0, 7919, 15838, 23757]
+
+    def test_default_cfg_text_unchanged(self, tmp_path):
+        """Anchor: the cfg written for a first attempt in the default scheme is
+        byte-identical to the historical one -- in particular it has no
+        seed_offset line -- so the generator's TSV is too."""
+        cfg_path = tmp_path / 'point.cfg'
+        write_point_cfg(cfg_path, {'mZ': 1500.0, 'rinv_pion': 0.3}, 2000, 1,
+                        '/scratch/point.tsv',
+                        seed_offset=point_seed_offset(17, 0, 1))
+        assert cfg_path.read_text() == (
+            "# auto-generated per-point config\n"
+            "mZ = 1500.0\n"
+            "rinv_pion = 0.3\n"
+            "nEvent     = 2000\n"
+            "nWorkers   = 1\n"
+            "save_tsv   = 1\n"
+            "tsv_file   = /scratch/point.tsv\n")
+
+    def test_production_grid_stays_in_range(self):
+        """Anchor: the last point of the shipped 16,384-point grid, last retry,
+        16 threads.  seed_offset = 16383*4 + 3 = 65535; largest seed =
+        15 + 1 + 65535*16 = 1,048,576, far below 900,000,000."""
+        seed_offset = point_seed_offset(16383, 3, 16, per_point_seeds=True)
+        assert pythia_seed(15, seed_offset, 16) == 1_048_576
+
+    def test_edge_largest_accepted_seed(self):
+        """Edge, exactly on PYTHIA's limit: point 224,999,999, attempt 3, one
+        thread gives seed_offset 899,999,999 and seed 900,000,000, which PYTHIA
+        accepts.  Catches a `>=` in the range check."""
+        seed_offset = point_seed_offset(224_999_999, 3, 1, per_point_seeds=True)
+        assert pythia_seed(0, seed_offset, 1) == 900_000_000
+
+    def test_edge_first_rejected_seed_raises(self):
+        """Edge, one past the limit: point 225,000,000, attempt 0 would need
+        seed 900,000,001.  PYTHIA rejects such a seed and keeps its default
+        (measured: seed_offset 900000005 and 900000010 give the same TSV), so
+        the scan must stop instead."""
+        with pytest.raises(ValueError, match='exceeds the maximum'):
+            point_seed_offset(225_000_000, 0, 1, per_point_seeds=True)
