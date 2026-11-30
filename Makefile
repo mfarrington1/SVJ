@@ -40,6 +40,15 @@ FASTJET_CONFIG := $(FASTJET_ABS)/bin/fastjet-config
 # the explicit flags below are sufficient on their own.
 -include $(PYTHIA_ABS)/examples/Makefile.inc
 
+# The optimisation level normally arrives through Makefile.inc (-O2 in a PYTHIA
+# source build).  An installed PYTHIA -- an LCG view, a package manager -- ships
+# no Makefile.inc, and the generator was then compiled unoptimised: measured
+# 68 instead of 125 events/s on one thread, with a byte-identical TSV.  See
+# docs/fasrc.md.
+ifeq ($(findstring -O,$(CXX_COMMON)),)
+CXX_COMMON += -O2
+endif
+
 CXX_COMMON += -std=c++17 -pthread
 CXX_COMMON := $(OBJ_COMMON) -I$(PYTHIA_ABS)/include $(CXX_COMMON) $(GZIP_LIB)
 CXX_COMMON += -L$(PYTHIA_ABS)/lib -Wl,-rpath,$(PYTHIA_ABS)/lib -lpythia8 -ldl
