@@ -20,26 +20,35 @@ PYTHIA there is 8.313, not the 8.317 of [setup.md](setup.md). Every setting
 
 ## Build
 
+`setup_env.sh` takes the view from `LCG_VIEW`, so the lxplus setup works
+unchanged once that variable points at the EL8 view:
+
 ```bash
-VIEW=/cvmfs/sft.cern.ch/lcg/views/LCG_107/x86_64-el8-gcc11-opt
-source $VIEW/setup.sh
-make svj_regression PYTHIA_DIR=$VIEW FASTJET_DIR=$VIEW
+export LCG_VIEW=/cvmfs/sft.cern.ch/lcg/views/LCG_107/x86_64-el8-gcc11-opt
+source setup_env.sh
+make svj_regression
 ```
 
-A view is a merged install prefix, so the same directory serves as
-`PYTHIA_DIR` (it holds `lib/libpythia8.so`) and as `FASTJET_DIR` (it holds
-`bin/fastjet-config`).
+`setup_env.sh` then sets `PYTHIA_DIR` and `FASTJET_DIR` to the view (a view is
+a merged install prefix: it holds both `lib/libpythia8.so` and
+`bin/fastjet-config`) and bakes the view's `libstdc++` directory into the
+binary's rpath.
 
 ## Run
 
-The view must also be sourced at run time. The binary's rpath finds PYTHIA
-and FastJet, but both need the view's `libstdc++`; without it the loader stops
-with ``GLIBCXX_3.4.29' not found``.
+The same two lines are needed at run time, in every new shell and every batch
+job, because PYTHIA finds its settings database through `PYTHIA8DATA`, which
+the view sets. Without them the generator stops with
+`settings file .../xmldoc/Index.xml not found`.
 
 ```bash
-source $VIEW/setup.sh
+export LCG_VIEW=/cvmfs/sft.cern.ch/lcg/views/LCG_107/x86_64-el8-gcc11-opt
+source setup_env.sh
 src/generate_events/svj_regression my_point.cfg
 ```
+
+The view also supplies a Python with numpy and scipy, which is enough for
+`scan_svj.py`.
 
 ## Threads and batch jobs
 
