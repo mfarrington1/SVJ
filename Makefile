@@ -4,6 +4,7 @@
 # PYTHIA8 and FastJet.
 #
 #   make svj_regression           build the truth-level generator
+#   make svj_constituent_dump_test  build the constituent-dump test driver (FastJet only)
 #   make svj_regression_delphes   build the Delphes-level generator
 #   make svj_delphes_test         build the truth-vs-Delphes comparison tool
 #   make delphes                  both of the above
@@ -73,12 +74,21 @@ XSEC_SOURCE := $(GEN)/svj_xsec.cc
 # without this, a change to an observable silently leaves a stale binary.
 COMMON_H := $(GEN)/svj_observables_common.h
 
-.PHONY: svj_regression svj_xsec clean check-deps check-pythia
+# Constituent dump (docs/constituent-dump.md): #included by svj_regression.cc,
+# and run on hand-built events by a small driver that needs FastJet only.
+DUMP_H           := $(GEN)/svj_constituent_dump.h
+DUMP_TEST_TARGET := $(GEN)/svj_constituent_dump_test
+
+.PHONY: svj_regression svj_xsec svj_constituent_dump_test clean check-deps check-pythia
 svj_regression: $(TARGET)
 svj_xsec: $(XSEC_TARGET)
+svj_constituent_dump_test: $(DUMP_TEST_TARGET)
 
-$(TARGET): $(SOURCE) $(COMMON_H) | check-deps
+$(TARGET): $(SOURCE) $(COMMON_H) $(DUMP_H) | check-deps
 	$(CXX) $< -o $@ $(CXX_COMMON) $(FASTJET_FLAGS) -lstdc++fs
+
+$(DUMP_TEST_TARGET): $(GEN)/svj_constituent_dump_test.cc $(DUMP_H) | check-deps
+	$(CXX) $< -o $@ $(CXX_COMMON) $(FASTJET_FLAGS)
 
 $(XSEC_TARGET): $(XSEC_SOURCE) | check-pythia
 	$(CXX) $< -o $@ $(CXX_COMMON)
@@ -191,4 +201,4 @@ check-delphes-deps:
 	    exit 1; }
 
 clean:
-	rm -f $(TARGET) $(DELPHES_GEN) $(DELPHES_TEST)
+	rm -f $(TARGET) $(DUMP_TEST_TARGET) $(DELPHES_GEN) $(DELPHES_TEST)
