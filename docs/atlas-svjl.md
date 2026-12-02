@@ -15,6 +15,16 @@ python src/generate_events/svjl_cmnd.py --dsid 802404 -o svjl_802404.cmnd
 Any other point of the same model: `--m-zprime`, `--r-inv`, `--lambda-dark`
 (the dark masses scale with it unless given), `--br-mumu`.
 
+Variations of the model, all off by default so that the six ATLAS samples are
+reproduced unchanged:
+
+| Option | Effect |
+|---|---|
+| `--leptophobic` | dark $\rho \to$ quark pairs only; the open quark channels share $1 - r_\mathrm{inv}$ in their ATLAS proportions |
+| `--pion-to-heaviest-open-pair` | dark $\pi \to$ the heaviest open quark pair ($b\bar b$ above 10.56 GeV) in place of $c\bar c$ |
+| `--snowmass-dark-quark-mass` | dark quark mass $\Lambda + m_\pi^2 / (30.25\,\Lambda)$ (arXiv:2203.09503, Eq. 14): 5.42 GeV where ATLAS has 5.2 |
+| `--prob-vector` | `HiddenValley:probVector` (ATLAS: 0.75) |
+
 | | `svj_regression.cc` | ATLAS model |
 |---|---|---|
 | dark coupling | fixed, `alphaD` | one-loop running, $\Lambda = 5$ GeV |

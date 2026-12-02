@@ -81,9 +81,66 @@ PAIR_THRESHOLD_GEV = {
 
 MUON_PDG_ID = 13
 CHARM_PDG_ID = 4
+LEPTON_PDG_IDS = (11, 13, 15)
+# Quarks a dark pion can decay to, heaviest first (the top is out of reach;
+# d stands for the lightest pair, u having the same threshold).
+PION_DECAY_QUARKS_HEAVIEST_FIRST = (5, 4, 3, 1)
+ATLAS_PROB_VECTOR = 0.75
 
 
-def dark_rho_branching_ratios(r_inv, m_dark_rho, br_mumu=None):
+def snowmass_dark_quark_mass(lambda_dark, m_dark_pion):
+    """
+    Dark quark mass for PYTHIA [GeV] as the Snowmass dark-showers report
+    prescribes (arXiv:2203.09503, section 4.1, its Eq. 14): the constituent
+    mass  lambda_dark + m_q,  with the current mass m_q fixed by the lattice
+    fit  m_pi / Lambda = 5.5 * sqrt(m_q / Lambda),  i.e.
+
+        m_q = m_dark_pion**2 / (30.25 * lambda_dark).
+
+    lambda_dark : confinement scale [GeV], > 0
+    m_dark_pion : dark pion mass [GeV], >= 0
+
+    The ATLAS samples do not follow it: 5.2 GeV against 5.4231 GeV at
+    Lambda = 5 GeV, m_pi = 8 GeV.
+    """
+    if lambda_dark <= 0.0 or m_dark_pion < 0.0:
+        raise ValueError(
+            f"lambda_dark = {lambda_dark} must be positive and "
+            f"m_dark_pion = {m_dark_pion} non-negative")
+    return lambda_dark + m_dark_pion ** 2 / (30.25 * lambda_dark)
+
+
+def dark_pion_decay_quark(m_dark_pion, heaviest_open_pair=False):
+    """
+    PDG id of the quark q in the dark pion's visible decay, pi_D -> q qbar.
+
+    m_dark_pion        : dark pion mass [GeV]
+    heaviest_open_pair : False gives charm, as in every ATLAS sample (their
+                         pion is at 8 GeV).  True gives the heaviest quark
+                         whose pair is open, m_dark_pion >
+                         PAIR_THRESHOLD_GEV[quark]: the helicity-suppressed
+                         decay through a heavy mediator.  At 8 GeV that is
+                         charm too; above 10.55868 GeV it is bottom.
+
+    Raises ValueError if the chosen pair (False) or every pair (True) is
+    closed.
+    """
+    if not heaviest_open_pair:
+        if m_dark_pion <= PAIR_THRESHOLD_GEV[CHARM_PDG_ID]:
+            raise ValueError(
+                f"m_dark_pion = {m_dark_pion} GeV is at or below the c cbar "
+                f"threshold {PAIR_THRESHOLD_GEV[CHARM_PDG_ID]} GeV: the dark "
+                f"pion's only visible decay is closed")
+        return CHARM_PDG_ID
+    for quark in PION_DECAY_QUARKS_HEAVIEST_FIRST:
+        if m_dark_pion > PAIR_THRESHOLD_GEV[quark]:
+            return quark
+    raise ValueError(
+        f"m_dark_pion = {m_dark_pion} GeV is below every quark-pair "
+        f"threshold: the dark pion has no visible decay")
+
+
+def dark_rho_branching_ratios(r_inv, m_dark_rho, br_mumu=None, leptophobic=False):
     """
     Branching ratios of the dark rho.
 
@@ -95,6 +152,9 @@ def dark_rho_branching_ratios(r_inv, m_dark_rho, br_mumu=None):
                  mu+ mu- (absolute, not a fraction of the visible decays), in
                  [0, 1 - r_inv]; the other open visible channels share the
                  rest in their ATLAS proportions.
+    leptophobic: True closes e+ e-, mu+ mu- and tau+ tau-; the open quark
+                 pairs share the whole visible fraction 1 - r_inv in their
+                 ATLAS proportions.  Cannot be combined with br_mumu.
 
     Returns {'invisible': r_inv, pdg_id: branching ratio, ...} over the eight
     fermions of ATLAS_DARK_RHO_VISIBLE_FRACTIONS in that order, closed
@@ -106,12 +166,18 @@ def dark_rho_branching_ratios(r_inv, m_dark_rho, br_mumu=None):
     """
     if not 0.0 <= r_inv <= 1.0:
         raise ValueError(f"r_inv = {r_inv} is outside [0, 1]")
+    if leptophobic and br_mumu is not None:
+        raise ValueError(
+            f"br_mumu = {br_mumu} cannot be requested from a leptophobic dark rho")
     visible_total = 1.0 - r_inv
 
     open_fractions = {
         pdg_id: (fraction if m_dark_rho > PAIR_THRESHOLD_GEV[pdg_id] else 0.0)
         for pdg_id, fraction in ATLAS_DARK_RHO_VISIBLE_FRACTIONS.items()
     }
+    if leptophobic:
+        for lepton in LEPTON_PDG_IDS:
+            open_fractions[lepton] = 0.0
 
     if br_mumu is None:
         muon_br = None
@@ -165,7 +231,9 @@ def _decay_table_commands(pdg_id, channels):
 
 def svjl_process_commands(m_zprime, r_inv, lambda_dark=5.0,
                           m_dark_quark=None, m_dark_pion=None, m_dark_rho=None,
-                          pt_min_fsr=None, br_mumu=None, set_lambda=True):
+                          pt_min_fsr=None, br_mumu=None, set_lambda=True,
+                          leptophobic=False, pion_to_heaviest_open_pair=False,
+                          prob_vector=ATLAS_PROB_VECTOR):
     """
     The hidden-valley commands of the ATLAS leptonic SVJ model, in the order
     of the ATLAS job options.
@@ -179,6 +247,12 @@ def svjl_process_commands(m_zprime, r_inv, lambda_dark=5.0,
     pt_min_fsr   : dark-shower cutoff [GeV]; default 1.1 * lambda_dark, the
                    smallest value PYTHIA accepts
     br_mumu      : see dark_rho_branching_ratios
+    leptophobic  : dark rho -> quark pairs only, see dark_rho_branching_ratios
+    pion_to_heaviest_open_pair :
+                   dark pion -> the heaviest open quark pair in place of
+                   c cbar, see dark_pion_decay_quark
+    prob_vector  : `HiddenValley:probVector`, the fraction of dark mesons
+                   produced as vectors, in [0, 1]; 0.75 in the ATLAS samples
     set_lambda   : write `HiddenValley:setLambda = on`.  The job options have
                    that line commented out.  The flag exists from PYTHIA 8.309
                    on (checked in the 8.306-8.317 documentation): up to 8.308
@@ -192,9 +266,9 @@ def svjl_process_commands(m_zprime, r_inv, lambda_dark=5.0,
     With the defaults and (m_zprime, r_inv) of ATLAS_BENCHMARKS, and
     set_lambda=False, the result equals the job options' command list.
 
-    Raises ValueError if the dark pion is below the c cbar threshold while
-    r_inv < 1 (its only visible decay would be closed), or on the conditions
-    of dark_rho_branching_ratios.
+    Raises ValueError if the dark pion's visible decay is closed while
+    r_inv < 1 (dark_pion_decay_quark), if prob_vector is outside [0, 1], or
+    on the conditions of dark_rho_branching_ratios.
     """
     if m_dark_quark is None:
         m_dark_quark = DARK_QUARK_MASS_OVER_LAMBDA * lambda_dark
@@ -205,12 +279,13 @@ def svjl_process_commands(m_zprime, r_inv, lambda_dark=5.0,
     if pt_min_fsr is None:
         pt_min_fsr = PT_MIN_FSR_OVER_LAMBDA * lambda_dark
 
-    rho_branching_ratios = dark_rho_branching_ratios(r_inv, m_dark_rho, br_mumu)
-    if r_inv < 1.0 and m_dark_pion <= PAIR_THRESHOLD_GEV[CHARM_PDG_ID]:
-        raise ValueError(
-            f"m_dark_pion = {m_dark_pion} GeV is at or below the c cbar "
-            f"threshold {PAIR_THRESHOLD_GEV[CHARM_PDG_ID]} GeV: the dark "
-            f"pion's only visible decay is closed")
+    if not 0.0 <= prob_vector <= 1.0:
+        raise ValueError(f"prob_vector = {prob_vector} is outside [0, 1]")
+    rho_branching_ratios = dark_rho_branching_ratios(
+        r_inv, m_dark_rho, br_mumu, leptophobic=leptophobic)
+    # At r_inv = 1 the pion's visible channel is not written, so it need not be open.
+    pion_decay_quark = (dark_pion_decay_quark(m_dark_pion, pion_to_heaviest_open_pair)
+                        if r_inv < 1.0 else CHARM_PDG_ID)
 
     commands = [
         "HiddenValley:ffbar2Zv = on",
@@ -238,7 +313,7 @@ def svjl_process_commands(m_zprime, r_inv, lambda_dark=5.0,
     commands += [
         f"HiddenValley:Lambda = {lambda_dark:g}",
         f"HiddenValley:pTminFSR = {pt_min_fsr:g}",
-        "HiddenValley:probVector = 0.75",
+        f"HiddenValley:probVector = {prob_vector:g}",
         f"4900101:m0 = {m_dark_quark:g}",
         f"4900111:m0 = {m_dark_pion:g}",
         f"4900211:m0 = {m_dark_pion:g}",
@@ -257,7 +332,7 @@ def svjl_process_commands(m_zprime, r_inv, lambda_dark=5.0,
     for dark_pion in (4900111, 4900211):
         commands += _decay_table_commands(dark_pion, [
             (r_inv, 0, "51 -51"),
-            (1.0 - r_inv, 91, "4 -4"),
+            (1.0 - r_inv, 91, f"{pion_decay_quark} -{pion_decay_quark}"),
         ])
     for dark_rho in (4900113, 4900213):
         commands += _decay_table_commands(
@@ -323,6 +398,15 @@ def main(argv=None):
     parser.add_argument('--pt-min-fsr', type=float, default=None)
     parser.add_argument('--br-mumu', type=float, default=None,
                         help="dark rho -> mu mu branching ratio (default: ATLAS table)")
+    parser.add_argument('--leptophobic', action='store_true',
+                        help="dark rho -> quark pairs only")
+    parser.add_argument('--pion-to-heaviest-open-pair', action='store_true',
+                        help="dark pion -> heaviest open quark pair, not c cbar")
+    parser.add_argument('--snowmass-dark-quark-mass', action='store_true',
+                        help="dark quark mass from the Snowmass prescription, "
+                             "Lambda + m_pi^2 / (30.25 Lambda)")
+    parser.add_argument('--prob-vector', type=float, default=ATLAS_PROB_VECTOR,
+                        help="HiddenValley:probVector (default 0.75)")
     parser.add_argument('--ecm', type=float, default=13600.0,
                         help="centre-of-mass energy [GeV] (default 13600)")
     parser.add_argument('--no-set-lambda', action='store_true',
@@ -342,11 +426,22 @@ def main(argv=None):
         m_zprime, r_inv = args.m_zprime, args.r_inv
         title = f"ATLAS SVJL s-channel model, m_Z' = {m_zprime:g} GeV, r_inv = {r_inv:g}"
 
+    m_dark_quark = args.m_dark_quark
+    if args.snowmass_dark_quark_mass:
+        if m_dark_quark is not None:
+            parser.error("--snowmass-dark-quark-mass already sets --m-dark-quark")
+        m_dark_pion = (args.m_dark_pion if args.m_dark_pion is not None
+                       else DARK_PION_MASS_OVER_LAMBDA * args.lambda_dark)
+        m_dark_quark = snowmass_dark_quark_mass(args.lambda_dark, m_dark_pion)
+
     process_commands = svjl_process_commands(
         m_zprime, r_inv, lambda_dark=args.lambda_dark,
-        m_dark_quark=args.m_dark_quark, m_dark_pion=args.m_dark_pion,
+        m_dark_quark=m_dark_quark, m_dark_pion=args.m_dark_pion,
         m_dark_rho=args.m_dark_rho, pt_min_fsr=args.pt_min_fsr,
-        br_mumu=args.br_mumu, set_lambda=not args.no_set_lambda)
+        br_mumu=args.br_mumu, set_lambda=not args.no_set_lambda,
+        leptophobic=args.leptophobic,
+        pion_to_heaviest_open_pair=args.pion_to_heaviest_open_pair,
+        prob_vector=args.prob_vector)
     write_cmnd(args.output, process_commands, atlas_run_commands(args.ecm), title)
     return 0
 
