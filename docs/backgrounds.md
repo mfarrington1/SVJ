@@ -250,3 +250,30 @@ both understood:
 
 Cross sections in `samples.json` are unaffected by either — they were measured
 separately, before any of this.
+
+## Truth-level samples with the constituent dump (2026-12-02)
+
+`src/generate_events/sm_background_cmnd.py` writes a command file for one
+process and one pT-hat slice, for the generator's `pythia_cmnd` key:
+
+```bash
+python src/generate_events/sm_background_cmnd.py --process ttbar \
+    --pt-hat-min 300 --pt-hat-max 600 -o ttbar_pt300_600.cmnd
+```
+
+Processes: `qcd`, `ttbar`, `single_top`, `w_jets`, `z_jets`, `diboson`, with
+the same matrix elements as `background/cmnd/`. It differs from those files in
+three ways, to match the ATLAS signal samples of
+[atlas-svjl.md](atlas-svjl.md): 13.6 TeV, the A14 tune, and W and Z decays to
+quarks, muons, neutrinos and (W only) tau nu, in place of leptons and
+neutrinos only. Z+jets keeps the photon contribution (PYTHIA's default
+`WeakZ0:gmZmode = 0`), so low-mass muon pairs are included.
+
+The per-event weight is the cross section written with the constituent dump
+([constituent-dump.md](constituent-dump.md)) over the generated events. Two
+measurements with 5,000 to 10,000 events check it:
+
+| check | measured | reference |
+|---|---|---|
+| `background/cmnd/qcd_pt200_400.cmnd` as shipped (14 TeV) | 68,170 +- 480 pb | 66,550 pb (table above, no error quoted) |
+| W+jets 200-400 GeV, restricted W decays / all W decays | 0.892 +- 0.009 | 0.894, one minus PYTHIA's BR(W -> e nu) |
