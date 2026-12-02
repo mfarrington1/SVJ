@@ -262,12 +262,53 @@ inline void writeNpy(const std::string& path, const std::vector<T>& values,
              values.size() * sizeof(T));
 }
 
+// The cross section of the generated process as one PYTHIA instance estimates
+// it at the end of its run (Info::sigmaGen and Info::sigmaErr, converted from
+// mb to pb).  It already contains the fraction of open resonance decay
+// channels, so an unweighted event of the run stands for sigmaPb / nGenerated.
+struct CrossSectionEstimate {
+  double sigmaPb = 0.0;      // cross section [pb]
+  double sigmaErrPb = 0.0;   // its statistical error [pb]
+  int64_t nGenerated = 0;    // generated events the estimate rests on
+};
+
+// Combine the threads' independent estimates of one cross section: the mean
+// weighted by generated events,  sigma = sum(n_w sigma_w) / N,  with error
+// sqrt(sum((n_w err_w)^2)) / N,  N = sum(n_w).  PYTHIA's error falls as
+// 1/sqrt(n), so this is the inverse-variance mean up to the threads' own
+// fluctuations.  Threads without events are ignored; none at all gives zeros.
+inline CrossSectionEstimate combineCrossSections(
+    const std::vector<CrossSectionEstimate>& perThread) {
+  CrossSectionEstimate combined;
+  double weightedSigmaPb = 0.0, weightedErrSquared = 0.0;
+  for (const CrossSectionEstimate& estimate : perThread) {
+    if (estimate.nGenerated <= 0) continue;
+    const double n = static_cast<double>(estimate.nGenerated);
+    combined.nGenerated += estimate.nGenerated;
+    weightedSigmaPb     += n * estimate.sigmaPb;
+    weightedErrSquared  += (n * estimate.sigmaErrPb) * (n * estimate.sigmaErrPb);
+  }
+  if (combined.nGenerated > 0) {
+    const double nTotal = static_cast<double>(combined.nGenerated);
+    combined.sigmaPb    = weightedSigmaPb / nTotal;
+    combined.sigmaErrPb = std::sqrt(weightedErrSquared) / nTotal;
+  }
+  return combined;
+}
+
 // Write the dump as <prefix>_<array>.npy.
 //
-// counters : n events requested, n generated, n TSV rows, n dumped -- the
-//            acceptance of the dump selection is n dumped / n generated.
+// counters     : n events requested, n generated, n TSV rows, n dumped -- the
+//                acceptance of the dump selection is n dumped / n generated.
+// crossSection : if given, also written as <prefix>_cross_section.npy, two
+//                doubles: cross section [pb] and its statistical error [pb].
 inline void writeDump(const std::string& prefix, const DumpBuffers& buffers,
-                      const std::vector<int64_t>& counters) {
+                      const std::vector<int64_t>& counters,
+                      const CrossSectionEstimate* crossSection = nullptr) {
+  if (crossSection != nullptr)
+    writeNpy(prefix + "_cross_section.npy",
+             std::vector<double>{crossSection->sigmaPb, crossSection->sigmaErrPb},
+             0, "<f8");
   writeNpy(prefix + "_event.npy", buffers.eventRow, 3, "<i4");
   writeNpy(prefix + "_jet.npy", buffers.jet, 4, "<f4");
   writeNpy(prefix + "_jet_n_constituents.npy", buffers.jetNConstituents, 0, "<i4");

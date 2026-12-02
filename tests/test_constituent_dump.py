@@ -300,3 +300,99 @@ class TestReader:
         np.save(prefix + '_constituent.npy', constituents[:-1])
         with pytest.raises(ValueError, match='constituents'):
             read_constituent_dump(prefix)
+
+
+def _run_with_cross_sections(tmp_path, per_thread_estimates):
+    """Run the driver on one event with per-thread cross-section estimates,
+    each (cross section [pb], its error [pb], generated events), and return
+    the dump as read back."""
+    events_path = tmp_path / 'events.txt'
+    events_path.write_text('event\n' + _particle(PHOTON, 0, 96.0, 0.0, 0.0) + '\n')
+    prefix = str(tmp_path / 'dump')
+    option = 'crossSections=' + ','.join(
+        f"{float(sigma_pb)!r}:{float(error_pb)!r}:{int(n_generated)}"
+        for sigma_pb, error_pb, n_generated in per_thread_estimates)
+    subprocess.run([str(_DRIVER), str(events_path), prefix, option], check=True)
+    return read_constituent_dump(prefix)
+
+
+class TestCrossSection:
+    """combineCrossSections: the threads' estimates of one cross section,
+    sigma = sum(n_w sigma_w) / N with error sqrt(sum((n_w err_w)^2)) / N, and
+    the two fields the reader returns from `<prefix>_cross_section.npy`."""
+
+    def test_anchor_two_threads_weighted_by_generated_events(self, tmp_path):
+        """Anchor (hand calculation): 10 +- 1 pb from 100 events and 20 +- 2 pb
+        from 300 events give (10*100 + 20*300) / 400 = 17.5 pb with error
+        sqrt((100*1)^2 + (300*2)^2) / 400 = sqrt(370000) / 400 = 1.52069 pb.
+        Catches an unweighted mean of the threads (15.0 pb) and errors added
+        linearly (1.75 pb).  Tolerance 1e-12 relative: a few double sums."""
+        dump = _run_with_cross_sections(tmp_path, [(10.0, 1.0, 100), (20.0, 2.0, 300)])
+        assert dump['cross_section_pb'] == pytest.approx(17.5, rel=1e-12)
+        assert dump['cross_section_error_pb'] == pytest.approx(1.5206906325745548, rel=1e-12)
+
+    def test_property_single_estimate_is_returned_unchanged(self, tmp_path):
+        """Property: one thread's estimate is the combined estimate.  Catches a
+        combination that divides by the number of threads squared or drops
+        the last thread.  Tolerance 1e-12 relative (n * sigma / n)."""
+        dump = _run_with_cross_sections(tmp_path, [(73238.7, 254.1, 20000)])
+        assert dump['cross_section_pb'] == pytest.approx(73238.7, rel=1e-12)
+        assert dump['cross_section_error_pb'] == pytest.approx(254.1, rel=1e-12)
+
+    def test_property_thread_order_does_not_matter_and_result_is_bounded(self, tmp_path):
+        """Properties, on fixed-seed random estimates of 2 to 6 threads: the
+        result is the same for the reversed thread order (1e-12 relative: the
+        float sums run in another order), and the combined cross section lies
+        between the smallest and largest input.  Catches a combination that
+        weights by thread index or returns a sum instead of a mean."""
+        rng = np.random.default_rng(20261202)
+        for case in range(5):
+            n_threads = int(rng.integers(2, 7))
+            estimates = list(zip(rng.uniform(1.0, 100.0, n_threads),
+                                 rng.uniform(0.01, 1.0, n_threads),
+                                 rng.integers(1, 5000, n_threads)))
+            forward_path, reversed_path = tmp_path / f'f{case}', tmp_path / f'r{case}'
+            forward_path.mkdir()
+            reversed_path.mkdir()
+            forward = _run_with_cross_sections(forward_path, estimates)
+            backward = _run_with_cross_sections(reversed_path, estimates[::-1])
+            for key in ('cross_section_pb', 'cross_section_error_pb'):
+                assert forward[key] == pytest.approx(backward[key], rel=1e-12)
+            input_cross_sections = [sigma_pb for sigma_pb, _, _ in estimates]
+            assert min(input_cross_sections) <= forward['cross_section_pb'] <= max(input_cross_sections)
+
+    def test_edge_thread_without_events_is_ignored(self, tmp_path):
+        """Edge: a thread that generated nothing (PYTHIA failed to initialise,
+        its sigma is meaningless) does not enter: 10 +- 1 pb from 100 events
+        with a 999 +- 5 pb, 0-event thread stays 10 +- 1 pb.  Catches a
+        `>= 0` test on the event count paired with an unweighted mean."""
+        dump = _run_with_cross_sections(tmp_path, [(10.0, 1.0, 100), (999.0, 5.0, 0)])
+        assert dump['cross_section_pb'] == pytest.approx(10.0, rel=1e-12)
+        assert dump['cross_section_error_pb'] == pytest.approx(1.0, rel=1e-12)
+
+    def test_edge_no_generated_events_gives_zero(self, tmp_path):
+        """Edge: no thread generated an event: 0 pb and 0 pb, not a division
+        by zero (NaN)."""
+        dump = _run_with_cross_sections(tmp_path, [(5.0, 1.0, 0)])
+        assert dump['cross_section_pb'] == 0.0
+        assert dump['cross_section_error_pb'] == 0.0
+
+    def test_edge_dump_without_cross_section_file_reads_none(self, tmp_path):
+        """Edge: a dump written without a cross section (the signal runs before
+        this change) reads back with None in both fields, not 0."""
+        dump = _run(tmp_path, _random_events(1))
+        assert dump['cross_section_pb'] is None
+        assert dump['cross_section_error_pb'] is None
+
+    @pytest.mark.parametrize('bad_content', [
+        np.array([1.0, 2.0, 3.0], dtype='<f8'),      # three values
+        np.array([[1.0, 2.0]], dtype='<f8'),         # two values, wrong shape
+        np.array([1.0, 2.0], dtype='<f4'),           # single precision
+    ])
+    def test_edge_malformed_cross_section_file_is_refused(self, tmp_path, bad_content):
+        """Edge: a cross-section file that is not exactly two doubles raises
+        instead of being read as (sigma, error)."""
+        _run_with_cross_sections(tmp_path, [(10.0, 1.0, 100)])
+        np.save(str(tmp_path / 'dump') + '_cross_section.npy', bad_content)
+        with pytest.raises(ValueError, match='cross_section'):
+            read_constituent_dump(str(tmp_path / 'dump'))

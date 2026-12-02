@@ -47,6 +47,15 @@ event to its row of observables; `n_generated` and `n_dumped` give the
 acceptance of the selection above. A dump whose files disagree (a job killed
 while writing) raises instead of loading.
 
+The generator also writes `<dump_prefix>_cross_section.npy`: the cross section
+of the generated process and its statistical error in pb, as PYTHIA estimates
+them at the end of the run (`Info::sigmaGen`, `Info::sigmaErr`), combined over
+threads with weights equal to their generated events. The reader returns them
+as `cross_section_pb` and `cross_section_error_pb` (`None` for a dump written
+before this file existed). The value includes the fraction of open resonance
+decay channels, so one unweighted event stands for
+`cross_section_pb / n_generated`.
+
 ## Tests
 
 `make svj_constituent_dump_test` builds a driver that runs the same header on

@@ -12,6 +12,7 @@
 // key=value overrides a field of DumpSelection, e.g. constituentPtMin=0.
 
 #include "svj_constituent_dump.h"
+#include <algorithm>
 #include <iostream>
 #include <sstream>
 
@@ -21,11 +22,28 @@ int main(int argc, char* argv[]) {
     return 2;
   }
   svjdump::DumpSelection selection;
+  // crossSections=sigma:error:nGenerated[,sigma:error:nGenerated...] gives one
+  // estimate per thread [pb]; their combination is written with the dump.
+  std::vector<svjdump::CrossSectionEstimate> crossSectionPerThread;
   for (int i = 3; i < argc; ++i) {
     const std::string argument = argv[i];
     const size_t equals = argument.find('=');
     if (equals == std::string::npos) { std::cerr << "bad option " << argument << "\n"; return 2; }
     const std::string key = argument.substr(0, equals);
+    if (key == "crossSections") {
+      std::istringstream estimates(argument.substr(equals + 1));
+      std::string oneEstimate;
+      while (std::getline(estimates, oneEstimate, ',')) {
+        std::replace(oneEstimate.begin(), oneEstimate.end(), ':', ' ');
+        std::istringstream fields(oneEstimate);
+        svjdump::CrossSectionEstimate estimate;
+        if (!(fields >> estimate.sigmaPb >> estimate.sigmaErrPb >> estimate.nGenerated)) {
+          std::cerr << "bad cross section " << oneEstimate << "\n"; return 2;
+        }
+        crossSectionPerThread.push_back(estimate);
+      }
+      continue;
+    }
     const double value = std::stod(argument.substr(equals + 1));
     if      (key == "jetR")                 selection.jetR = value;
     else if (key == "softDropZCut")         selection.softDropZCut = value;
@@ -68,6 +86,12 @@ int main(int argc, char* argv[]) {
     if (svjdump::appendDumpEvent(events[row], selection, static_cast<int>(row), buffers))
       ++nDumped;
   const int64_t nEvents = static_cast<int64_t>(events.size());
-  svjdump::writeDump(argv[2], buffers, {nEvents, nEvents, nEvents, nDumped});
+  if (crossSectionPerThread.empty()) {
+    svjdump::writeDump(argv[2], buffers, {nEvents, nEvents, nEvents, nDumped});
+  } else {
+    const svjdump::CrossSectionEstimate crossSection =
+        svjdump::combineCrossSections(crossSectionPerThread);
+    svjdump::writeDump(argv[2], buffers, {nEvents, nEvents, nEvents, nDumped}, &crossSection);
+  }
   return 0;
 }

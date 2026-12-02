@@ -5,6 +5,8 @@ Reader for the constituent dump that svj_regression writes when the cfg key
 `dump_prefix` is set (docs/constituent-dump.md).
 """
 
+import os
+
 import numpy as np
 
 # Suffix of each file -> (dtype, number of columns; 0 for a 1-D array).
@@ -40,6 +42,13 @@ def read_constituent_dump(prefix):
       muon                  (M, 4) pT [GeV], eta, phi, d0 [mm]
       muon_charge           (M,)   +1 or -1
       n_requested, n_generated, n_tsv_rows, n_dumped   Python ints
+      cross_section_pb, cross_section_error_pb
+                            cross section of the generated process and its
+                            statistical error [pb], as PYTHIA estimates them
+                            (open decay channels included); None for a dump
+                            written without `<prefix>_cross_section.npy`.  One
+                            unweighted event stands for
+                            cross_section_pb / n_generated.
 
     Raises ValueError if the files disagree with each other: a dump cut short
     by a killed job must not be read as a smaller, valid one.
@@ -74,7 +83,19 @@ def read_constituent_dump(prefix):
         if found != expected:
             raise ValueError(f"{prefix}: {found} {what}, expected {expected}")
 
+    cross_section_pb = cross_section_error_pb = None
+    cross_section_path = f"{prefix}_cross_section.npy"
+    if os.path.exists(cross_section_path):
+        cross_section = np.load(cross_section_path)
+        if cross_section.dtype != np.dtype('<f8') or cross_section.shape != (2,):
+            raise ValueError(
+                f"{cross_section_path}: dtype {cross_section.dtype}, shape "
+                f"{cross_section.shape}; expected two <f8 values")
+        cross_section_pb, cross_section_error_pb = (float(v) for v in cross_section)
+
     return {
+        'cross_section_pb': cross_section_pb,
+        'cross_section_error_pb': cross_section_error_pb,
         'event_tsv_row': raw['event'][:, 0],
         'event_n_jets': event_n_jets,
         'event_n_muons': event_n_muons,
