@@ -1,6 +1,7 @@
 #include "Pythia8/Pythia.h"
 #include "fastjet/ClusterSequence.hh"
 #include "svj_observables_common.h"
+#include "svj_constituent_dump.h"
 #include <sstream>
 #include <fstream>
 #include <vector>
@@ -85,6 +86,11 @@ static int    dijetOnly  =  0;   // 1 = only keep events with >= 2 jets (dijet t
 static double visJetPtMin = 20.0; // min visible pT (GeV) for a jet to be kept
 static std::string tsvFile    = "simulated/tsv/jets_default.tsv";
 static std::string tsvKinFile = "simulated/tsv/jets_kinematics.tsv";
+
+// Constituent dump (svj_constituent_dump.h, docs/constituent-dump.md).  Off
+// unless `dump_prefix` is set; the TSV is the same either way.
+static std::string dumpPrefix = "";      // files are <dump_prefix>_<array>.npy
+static double      dumpD0MaxMm = 5.0;    // cfg key dump_d0_max_mm
 
 static void rs(Pythia& p, const std::string& key, double val) {
   std::ostringstream oss;
@@ -250,10 +256,38 @@ static const std::vector<std::string> OBS_NAMES = {
     "leadJetMass", "nConst", "fInv",
 };
 
+// The event record in the form svj_constituent_dump.h takes.
+static std::vector<svjdump::TruthParticle> truthParticles(const Event& event) {
+  std::vector<svjdump::TruthParticle> particles(event.size());
+  for (int i = 0; i < event.size(); ++i) {
+    const Particle& p = event[i];
+    svjdump::TruthParticle& t = particles[i];
+    t.pdgId   = p.id();
+    t.charge3 = p.chargeType();
+    t.px = p.px(); t.py = p.py(); t.pz = p.pz(); t.e = p.e();
+    t.xProd = p.xProd(); t.yProd = p.yProd();     // mm
+    t.isFinal = p.isFinal();
+    // The nearest ancestor that is a decayed hadron or tau.  Walking up
+    // through mother1 also covers hadrons from a decay to partons, whose
+    // direct mothers are those partons.  Status above 80 marks a particle
+    // made in hadronisation or in a decay, which excludes the beam protons.
+    for (int up = p.mother1(); up > 0; up = event[up].mother1()) {
+      const Particle& ancestor = event[up];
+      if ((ancestor.isHadron() && ancestor.statusAbs() > 80) ||
+          ancestor.idAbs() == 15) {
+        t.decayedMother = up;
+        break;
+      }
+    }
+  }
+  return particles;
+}
+
 // ── Worker: collect per-event observables ─────────────────────────────────────
 static void runWorker(int workerID, int nEvtWorker,
                       std::vector<std::vector<double>>& data,
-                      std::vector<JetKin>& jetData) {
+                      std::vector<JetKin>& jetData,
+                      svjdump::DumpBuffers& dump, long& nGenerated) {
   Pythia pythia;
   if (!setupPythia(pythia, workerID + 1 + seedOffset * nWorkers)) return;
 
@@ -261,6 +295,7 @@ static void runWorker(int workerID, int nEvtWorker,
 
   for (int iEvent = 0; iEvent < nEvtWorker; ++iEvent) {
     if (!pythia.next()) continue;
+    ++nGenerated;
 
     // ── Classify final-state particles into the shared SvjJetInputs form
     //    (TAG_VIS/TAG_MUON particles for clustering; neutrinos/dark particles
@@ -329,6 +364,14 @@ static void runWorker(int workerID, int nEvtWorker,
                                     jetsVisOnly != 0, dijetOnly != 0, obs, &jk);
     if (!ok) continue;
 
+    if (!dumpPrefix.empty()) {
+      svjdump::DumpSelection selection;
+      selection.d0MaxMm = dumpD0MaxMm;
+      // data.size() is the row this event is about to get within the thread.
+      svjdump::appendDumpEvent(truthParticles(event), selection,
+                               static_cast<int>(data.size()), dump);
+    }
+
     // ADD NEW OBSERVABLE COMPUTATIONS in svj_observables_common.h, then
     // append to push_back below in the same position as OBS_NAMES.
     data.push_back({obs.leadVisPt, obs.leadWidth, obs.MET,
@@ -373,6 +416,8 @@ int main(int argc, char* argv[]) {
   pythiaCmnd  = cfgStr  (cfg, "pythia_cmnd",   pythiaCmnd);
   tsvFile     = cfgStr  (cfg, "tsv_file",      tsvFile);
   tsvKinFile  = cfgStr  (cfg, "tsv_kin_file",  tsvKinFile);
+  dumpPrefix  = cfgStr  (cfg, "dump_prefix",   dumpPrefix);
+  dumpD0MaxMm = cfgDouble(cfg, "dump_d0_max_mm", dumpD0MaxMm);
 
   if (rinv_rho < 0.0 || rinv_rho >= 1.0 || Brmu < 0.0 || Brmu > 1.0) {
     std::cerr << "Error: rinv_rho=" << rinv_rho << " Brmu=" << Brmu
@@ -385,13 +430,17 @@ int main(int argc, char* argv[]) {
 
   std::vector<std::vector<std::vector<double>>> results(nWorkers);
   std::vector<std::vector<JetKin>> jetResults(nWorkers);
+  std::vector<svjdump::DumpBuffers> dumpResults(nWorkers);
+  std::vector<long> nGeneratedPerWorker(nWorkers, 0);
   std::vector<std::thread> threads;
   threads.reserve(nWorkers);
 
   for (int w = 0; w < nWorkers; ++w) {
     int nEvtWorker = base + (w < remainder ? 1 : 0);
     threads.emplace_back(runWorker, w, nEvtWorker,
-                         std::ref(results[w]), std::ref(jetResults[w]));
+                         std::ref(results[w]), std::ref(jetResults[w]),
+                         std::ref(dumpResults[w]),
+                         std::ref(nGeneratedPerWorker[w]));
   }
   for (auto& t : threads) t.join();
 
@@ -427,6 +476,24 @@ int main(int argc, char* argv[]) {
               << jk.j1_pz   << "\t" << jk.j1_E  << "\t"
               << jk.j2_px   << "\t" << jk.j2_py << "\t"
               << jk.j2_pz   << "\t" << jk.j2_E  << "\n";
+  }
+
+  if (!dumpPrefix.empty()) {
+    auto dumpDir = std::filesystem::path(dumpPrefix).parent_path();
+    if (!dumpDir.empty()) std::filesystem::create_directories(dumpDir);
+
+    // The TSV lists the threads one after the other, so a thread's rows
+    // start after all the rows of the threads before it.
+    svjdump::DumpBuffers allDumped;
+    int64_t nTsvRows = 0, nGenerated = 0;
+    for (int w = 0; w < nWorkers; ++w) {
+      svjdump::appendBuffers(allDumped, dumpResults[w], static_cast<int>(nTsvRows));
+      nTsvRows   += static_cast<int64_t>(results[w].size());
+      nGenerated += nGeneratedPerWorker[w];
+    }
+    const int64_t nDumped = static_cast<int64_t>(allDumped.eventRow.size() / 3);
+    svjdump::writeDump(dumpPrefix, allDumped,
+                       {static_cast<int64_t>(nEvent), nGenerated, nTsvRows, nDumped});
   }
 
   return 0;

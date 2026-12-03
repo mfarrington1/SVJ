@@ -187,6 +187,7 @@ Full reference documentation is in [`docs/`](docs/):
 | Symbolic regression experiment | [docs/symbolic-regression.md](docs/symbolic-regression.md) |
 | SM backgrounds (PYTHIA + Delphes) | [docs/backgrounds.md](docs/backgrounds.md) |
 | The ATLAS leptonic SVJ model | [docs/atlas-svjl.md](docs/atlas-svjl.md) |
+| Constituent dump (jets, constituents, muons) | [docs/constituent-dump.md](docs/constituent-dump.md) |
 | Normalisation and S/sqrt(B) | [docs/normalisation.md](docs/normalisation.md) |
 | Adding observables, transforms, distributions | [docs/extending-observables.md](docs/extending-observables.md) |
 | Diagnostic plots | [docs/diagnostics.md](docs/diagnostics.md) |
