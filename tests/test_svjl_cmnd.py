@@ -20,7 +20,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src' / 'generate_events'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from svjl_cmnd import (ATLAS_BENCHMARKS, dark_rho_branching_ratios,
+from svjl_cmnd import (ATLAS_BENCHMARKS, ATLAS_DARK_RHO_VISIBLE_FRACTIONS,
+                       dark_rho_branching_ratios, dark_pion_decay_quark,
+                       snowmass_dark_quark_mass,
                        svjl_process_commands, atlas_run_commands, write_cmnd, main)
 from atlas_svjl_job_options import COMMANDS_BEFORE_DECAY_TABLES_1500, DECAY_TABLES
 
@@ -224,6 +226,169 @@ class TestCommandEdges:
         for expected in ("HiddenValley:Lambda = 10", "HiddenValley:pTminFSR = 11",
                          "4900101:m0 = 10.4", "4900111:m0 = 16", "4900113:m0 = 30.9839"):
             assert expected in commands
+
+
+class TestLeptophobicDarkRho:
+
+    _QUARKS = (1, 2, 3, 4, 5)
+    _LEPTONS = (11, 13, 15)
+
+    def test_properties_sum_leptons_closed_quark_ratios(self):
+        """Properties, 2000 fixed-seed draws of (r_inv, m_dark_rho): the
+        branching ratios sum to 1 (tolerance 1e-12: nine O(1) doubles), the
+        invisible one is r_inv exactly, the three lepton channels are exactly
+        0, and any two open quark channels keep the ratio of their ATLAS
+        fractions (relative 1e-12).  The sum catches lepton channels zeroed
+        without handing their share to the quarks."""
+        rng = np.random.default_rng(20261202)
+        for _ in range(2000):
+            r_inv = rng.uniform(0.0, 0.999)
+            m_dark_rho = rng.uniform(0.3, 60.0)
+            branching_ratios = dark_rho_branching_ratios(r_inv, m_dark_rho, leptophobic=True)
+            assert sum(branching_ratios.values()) == pytest.approx(1.0, abs=1e-12)
+            assert branching_ratios['invisible'] == r_inv
+            assert all(branching_ratios[lepton] == 0.0 for lepton in self._LEPTONS)
+            open_quarks = [quark for quark in self._QUARKS if branching_ratios[quark] > 0.0]
+            for quark in open_quarks[1:]:
+                assert (branching_ratios[quark] / branching_ratios[open_quarks[0]]
+                        == pytest.approx(ATLAS_DARK_RHO_VISIBLE_FRACTIONS[quark]
+                                         / ATLAS_DARK_RHO_VISIBLE_FRACTIONS[open_quarks[0]],
+                                         rel=1e-12))
+
+    def test_anchor_quark_branching_ratios(self):
+        """Anchor, hand calculation at r_inv = 0.3, m_dark_rho = 15.4919 GeV.
+        The five quark fractions sum to
+        0.2021497 + 0.0490401 + 0.2021497 + 0.0490401 + 0.04729825 = 0.54967785,
+        so BR(u ubar) = 0.7 * 0.2021497 / 0.54967785 = 0.25743 and
+        BR(b bbar) = 0.7 * 0.04729825 / 0.54967785 = 0.06023.
+        Tolerance 5e-6: half a unit of the fifth digit.  Without the
+        renormalisation BR(u ubar) would be 0.7 * 0.2021497 = 0.14150."""
+        branching_ratios = dark_rho_branching_ratios(0.3, _ATLAS_DARK_RHO_MASS, leptophobic=True)
+        assert branching_ratios[2] == pytest.approx(0.25743, abs=5e-6)
+        assert branching_ratios[5] == pytest.approx(0.06023, abs=5e-6)
+
+    def test_edge_closed_bottom_is_shared_among_quarks(self):
+        """Edge, m_dark_rho = 8 GeV, below the b bbar threshold 10.55868 GeV:
+        the channel is closed and the other four quarks share its part.  Hand
+        calculation: they sum to 0.54967785 - 0.04729825 = 0.5023796, so
+        BR(u ubar) = 0.7 * 0.2021497 / 0.5023796 = 0.281669 (tolerance 1e-6)."""
+        branching_ratios = dark_rho_branching_ratios(0.3, 8.0, leptophobic=True)
+        assert branching_ratios[5] == 0.0
+        assert branching_ratios[2] == pytest.approx(0.281669, abs=1e-6)
+
+    def test_edge_r_inv_zero_and_one(self):
+        """Edges of r_inv: at 0 the quarks carry everything; at 1 nothing
+        visible is left and no open channel is needed."""
+        fully_visible = dark_rho_branching_ratios(0.0, _ATLAS_DARK_RHO_MASS, leptophobic=True)
+        assert fully_visible['invisible'] == 0.0
+        assert sum(fully_visible[quark] for quark in self._QUARKS) == pytest.approx(1.0, abs=1e-12)
+        fully_invisible = dark_rho_branching_ratios(1.0, _ATLAS_DARK_RHO_MASS, leptophobic=True)
+        assert fully_invisible['invisible'] == 1.0
+        assert all(fully_invisible[pdg_id] == 0.0 for pdg_id in self._QUARKS + self._LEPTONS)
+
+    def test_muon_request_is_refused(self):
+        """A muon branching ratio cannot be asked of a leptophobic dark rho."""
+        with pytest.raises(ValueError, match='leptophobic'):
+            dark_rho_branching_ratios(0.3, _ATLAS_DARK_RHO_MASS, br_mumu=0.1, leptophobic=True)
+
+    def test_no_lepton_lines_in_command_file(self):
+        """The written dark-rho tables hold the invisible and five quark
+        channels and no lepton pair."""
+        commands = svjl_process_commands(1500.0, 0.3, leptophobic=True)
+        for dark_rho in (4900113, 4900213):
+            daughters = [command.split()[-2] for command in commands
+                         if re.match(rf"{dark_rho}:(one|add)Channel", command)]
+            assert daughters == ['53', '2', '1', '3', '4', '5']
+
+
+class TestDarkPionDecayQuark:
+
+    def test_anchor_charm_at_8_bottom_at_11p2(self):
+        """Anchor: with the heaviest-open-pair rule the 8 GeV pion of the
+        ATLAS samples decays to c cbar (b bbar needs 2 * 5.27934 = 10.55868
+        GeV) and an 11.2 GeV pion (Lambda = 7 GeV) to b bbar.  Catches a
+        threshold at the quark mass in place of twice the hadron mass, which
+        would send the 8 GeV pion to b bbar."""
+        assert dark_pion_decay_quark(8.0, heaviest_open_pair=True) == 4
+        assert dark_pion_decay_quark(11.2, heaviest_open_pair=True) == 5
+
+    def test_edge_exactly_on_bottom_threshold(self):
+        """Edge, exactly on 10.55868 GeV: still c cbar (no phase space for
+        two B mesons), b bbar just above.  Catches `>=`."""
+        assert dark_pion_decay_quark(10.55868, heaviest_open_pair=True) == 4
+        assert dark_pion_decay_quark(10.55869, heaviest_open_pair=True) == 5
+
+    def test_edge_below_charm_threshold(self):
+        """Edge, on the c cbar threshold 3.72968 GeV: the rule falls to
+        s sbar, while the ATLAS choice (charm always) raises; below two pions
+        nothing is open."""
+        assert dark_pion_decay_quark(3.72968, heaviest_open_pair=True) == 3
+        with pytest.raises(ValueError, match='c cbar'):
+            dark_pion_decay_quark(3.72968)
+        with pytest.raises(ValueError, match='no visible decay'):
+            dark_pion_decay_quark(0.27, heaviest_open_pair=True)
+
+    def test_default_is_charm_whatever_the_mass(self):
+        """The default keeps the ATLAS table: c cbar also above the b bbar
+        threshold."""
+        assert dark_pion_decay_quark(8.0) == 4
+        assert dark_pion_decay_quark(24.0) == 4
+
+    @pytest.mark.parametrize('m_dark_pion, quark', [(8.0, 4), (16.0, 5)])
+    def test_pion_table_has_one_visible_channel(self, m_dark_pion, quark):
+        """Property of the written table: one invisible line and exactly one
+        visible line, to the chosen quark pair, with branching ratio
+        1 - r_inv."""
+        commands = svjl_process_commands(1500.0, 0.3, m_dark_pion=m_dark_pion,
+                                         pion_to_heaviest_open_pair=True)
+        for dark_pion in (4900111, 4900211):
+            table = [command for command in commands
+                     if re.match(rf"{dark_pion}:(one|add)Channel", command)]
+            assert table == [f"{dark_pion}:oneChannel = 1 0.3 0 51 -51",
+                             f"{dark_pion}:addChannel = 1 0.7 91 {quark} -{quark}"]
+
+
+class TestSnowmassQuarkMassAndProbVector:
+
+    def test_anchor_snowmass_dark_quark_mass(self):
+        """Anchor, hand calculation at Lambda = 5 GeV, m_pi = 8 GeV
+        (m_pi / Lambda = 1.6): 5 + 5 * 1.6**2 / 30.25 = 5 + 0.42314 = 5.4231
+        GeV.  Tolerance 5e-5: half a unit of the fourth decimal.  Catches the
+        current mass returned without Lambda (0.4231) and the fit inverted
+        with 5.5 in place of 5.5**2 (7.33)."""
+        assert snowmass_dark_quark_mass(5.0, 8.0) == pytest.approx(5.4231, abs=5e-5)
+
+    def test_edge_massless_pion_gives_lambda(self):
+        """Edge, chiral limit m_pi = 0: the constituent mass is Lambda."""
+        assert snowmass_dark_quark_mass(5.0, 0.0) == 5.0
+        with pytest.raises(ValueError):
+            snowmass_dark_quark_mass(0.0, 8.0)
+
+    def test_prob_vector_line_and_limits(self):
+        """The argument is written as `HiddenValley:probVector`; the default
+        is the ATLAS 0.75 (also covered by the job-option anchors); values
+        outside [0, 1] raise, the two limits do not."""
+        assert "HiddenValley:probVector = 0.58" in svjl_process_commands(1500.0, 0.3, prob_vector=0.58)
+        assert "HiddenValley:probVector = 0.75" in svjl_process_commands(1500.0, 0.3)
+        svjl_process_commands(1500.0, 0.3, prob_vector=0.0)
+        svjl_process_commands(1500.0, 0.3, prob_vector=1.0)
+        with pytest.raises(ValueError, match='prob_vector'):
+            svjl_process_commands(1500.0, 0.3, prob_vector=1.0000001)
+
+    def test_main_passes_the_options(self, tmp_path):
+        """The command line reaches all four options: at Lambda = 10 GeV the
+        pion is at 16 GeV (b bbar), the Snowmass quark mass is
+        10 + 16**2 / 302.5 = 10.8463 GeV, and no lepton line is written."""
+        cmnd_path = tmp_path / 'point.cmnd'
+        assert main(['--m-zprime', '1500', '--r-inv', '0.3', '--lambda-dark', '10',
+                     '--leptophobic', '--pion-to-heaviest-open-pair',
+                     '--snowmass-dark-quark-mass', '--prob-vector', '0.58',
+                     '-o', str(cmnd_path)]) == 0
+        written = cmnd_path.read_text().splitlines()
+        assert "4900101:m0 = 10.8463" in written
+        assert "HiddenValley:probVector = 0.58" in written
+        assert "4900111:addChannel = 1 0.7 91 5 -5" in written
+        assert not any(line.endswith(('11 -11', '13 -13', '15 -15')) for line in written)
 
 
 class TestCommandFile:
