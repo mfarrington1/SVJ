@@ -287,7 +287,8 @@ static std::vector<svjdump::TruthParticle> truthParticles(const Event& event) {
 static void runWorker(int workerID, int nEvtWorker,
                       std::vector<std::vector<double>>& data,
                       std::vector<JetKin>& jetData,
-                      svjdump::DumpBuffers& dump, long& nGenerated) {
+                      svjdump::DumpBuffers& dump, long& nGenerated,
+                      svjdump::CrossSectionEstimate& crossSection) {
   Pythia pythia;
   if (!setupPythia(pythia, workerID + 1 + seedOffset * nWorkers)) return;
 
@@ -385,6 +386,12 @@ static void runWorker(int workerID, int nEvtWorker,
                     obs.leadJetMass, obs.nConst, obs.fInv});
     jetData.push_back(jk);
   }
+
+  // PYTHIA quotes cross sections in mb.
+  const double pbPerMb = 1.0e9;
+  crossSection.sigmaPb    = pythia.info.sigmaGen() * pbPerMb;
+  crossSection.sigmaErrPb = pythia.info.sigmaErr() * pbPerMb;
+  crossSection.nGenerated = nGenerated;
 }
 
 int main(int argc, char* argv[]) {
@@ -432,6 +439,7 @@ int main(int argc, char* argv[]) {
   std::vector<std::vector<JetKin>> jetResults(nWorkers);
   std::vector<svjdump::DumpBuffers> dumpResults(nWorkers);
   std::vector<long> nGeneratedPerWorker(nWorkers, 0);
+  std::vector<svjdump::CrossSectionEstimate> crossSectionPerWorker(nWorkers);
   std::vector<std::thread> threads;
   threads.reserve(nWorkers);
 
@@ -440,7 +448,8 @@ int main(int argc, char* argv[]) {
     threads.emplace_back(runWorker, w, nEvtWorker,
                          std::ref(results[w]), std::ref(jetResults[w]),
                          std::ref(dumpResults[w]),
-                         std::ref(nGeneratedPerWorker[w]));
+                         std::ref(nGeneratedPerWorker[w]),
+                         std::ref(crossSectionPerWorker[w]));
   }
   for (auto& t : threads) t.join();
 
@@ -492,8 +501,11 @@ int main(int argc, char* argv[]) {
       nGenerated += nGeneratedPerWorker[w];
     }
     const int64_t nDumped = static_cast<int64_t>(allDumped.eventRow.size() / 3);
+    const svjdump::CrossSectionEstimate crossSection =
+        svjdump::combineCrossSections(crossSectionPerWorker);
     svjdump::writeDump(dumpPrefix, allDumped,
-                       {static_cast<int64_t>(nEvent), nGenerated, nTsvRows, nDumped});
+                       {static_cast<int64_t>(nEvent), nGenerated, nTsvRows, nDumped},
+                       &crossSection);
   }
 
   return 0;
