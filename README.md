@@ -181,6 +181,7 @@ Full reference documentation is in [`docs/`](docs/):
 | Installation & build | [docs/setup.md](docs/setup.md) |
 | Detector-level (Delphes) stream | [docs/setup_delphes.md](docs/setup_delphes.md) |
 | Running on CERN lxplus | [docs/lxplus.md](docs/lxplus.md) |
+| Running on Harvard FASRC | [docs/fasrc.md](docs/fasrc.md) |
 | Running and configuring scans | [docs/running-a-scan.md](docs/running-a-scan.md) |
 | Raw event store (re-fit without re-simulating) | [docs/raw-store.md](docs/raw-store.md) |
 | Symbolic regression experiment | [docs/symbolic-regression.md](docs/symbolic-regression.md) |
