@@ -738,3 +738,55 @@ class TestClassifierScoreEntries:
         fitted_cdf = st.norm.cdf(standard_normal_values)
 
         np.testing.assert_allclose(fitted_cdf, [0.08378, 0.5, 0.91622], rtol=0, atol=0.011)
+
+
+# ── Fixed-log variants of thresholded observables ──────────────────────────────
+
+FIXED_LOG_VARIANTS = {'leadVisPtLog': 'leadVisPt', 'HTLog': 'HT', 'MeffLog': 'Meff'}
+
+
+class TestFixedLogVariants:
+
+    def test_property_same_column_as_the_box_cox_entry_and_not_in_the_default_scan(self):
+        """Properties: each variant fits the TSV column of the entry it stands in for, carries
+        its label, and is not in DEFAULT_SCAN, so committed scans and an ordinary scan are
+        unchanged.  Catches a variant pointed at the wrong column."""
+        for variant_name, box_cox_name in FIXED_LOG_VARIANTS.items():
+            assert OBSERVABLES[variant_name]['col'] == OBSERVABLES[box_cox_name]['col'] == box_cox_name
+            assert OBSERVABLES[variant_name]['label'] == OBSERVABLES[box_cox_name]['label']
+            assert variant_name not in DEFAULT_SCAN
+        validate_scan_selection(list(FIXED_LOG_VARIANTS))
+
+    def test_property_no_fitted_transform_parameter(self):
+        """Property: a variant has no transform parameter fitted per grid point, only the three
+        of the generalised normal; that is what makes its parameters interpolable.
+        Catches a Box-Cox step left in the pipeline (4 parameters)."""
+        for variant_name in FIXED_LOG_VARIANTS:
+            assert all(TRANSFORMS[transform_name]['n_fitted'] == 0
+                       for transform_name, _ in OBSERVABLES[variant_name]['pipeline'])
+            assert n_fitted_params(variant_name) == 3
+
+    def test_regression_parameters_interpolate_between_thresholded_spectra(self):
+        """Regression for the failure the variants exist for.  Two spectra above a 170 GeV
+        threshold, 170 + Exponential(30) and 170 + Exponential(600), stand for two grid points;
+        their medians are 170 + 30 ln 2 = 190.8 and 170 + 600 ln 2 = 585.9 GeV.  Halfway between
+        the two fitted parameter vectors, as the linear interpolation between grid points does,
+        every sample must be finite and the median must lie between the two medians.
+        Catches a pipeline with a fitted exponent: with Box-Cox the two exponents are about -4
+        and -0.1 and every sample at the midpoint is NaN."""
+        rng = np.random.default_rng(170)
+        uniform_quantiles = (np.arange(2000) + 0.5) / 2000
+        for variant_name in FIXED_LOG_VARIANTS:
+            spec = OBSERVABLES[variant_name]
+            fitted_at_node = []
+            for exponential_scale in (30.0, 600.0):
+                spectrum = 170.0 + rng.exponential(exponential_scale, 20_000)
+                _, fitted_params = fit_observable_col(spectrum, spec['pipeline'], spec['distribution'])
+                fitted_at_node.append(np.array(fitted_params))
+            midpoint_params = tuple(0.5 * (fitted_at_node[0] + fitted_at_node[1]))
+
+            samples = inverse_observable_col(uniform_quantiles, spec['pipeline'], spec['distribution'],
+                                             midpoint_params)
+
+            assert np.isfinite(samples).all()
+            assert 190.8 < np.median(samples) < 585.9

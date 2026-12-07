@@ -614,6 +614,41 @@ OBSERVABLES = {
         'desc':            'External classifier logit of the subleading jet.',
     },
 
+    # ── leadVisPtLog, HTLog, MeffLog: fixed-log variants for selected events ──
+    # The same TSV columns as leadVisPt, HT and Meff with a fixed log in place
+    # of Box-Cox.  Box-Cox fits its exponent per grid point, and the location
+    # and scale of the fit are in units that depend on it.  For events selected
+    # by a jet-pT or H_T threshold the fitted exponent runs from about -1.2 at
+    # points whose spectrum piles up against the threshold to about +0.9 where
+    # it does not; interpolated linearly between such points, the parameters
+    # describe no distribution and inv_boxcox returns NaN for every sample.  A
+    # log has no fitted exponent, so its parameters interpolate.  Use these in
+    # scans of pre-selected events (see docs/classifier-score.md).
+    'leadVisPtLog': {
+        'col':             'leadVisPt',
+        'pipeline':        [('log', {})],
+        'distribution':    'gennorm',
+        'default_include': False,
+        'label':           r'Lead jet $p_T$ (GeV)',
+        'desc':            'Visible transverse momentum of the highest-pT jet, fitted in its logarithm.',
+    },
+    'HTLog': {
+        'col':             'HT',
+        'pipeline':        [('log', {})],
+        'distribution':    'gennorm',
+        'default_include': False,
+        'label':           r'$H_T$ (GeV)',
+        'desc':            'Scalar sum of visible pT of all jets passing selection, fitted in its logarithm.',
+    },
+    'MeffLog': {
+        'col':             'Meff',
+        'pipeline':        [('log', {})],
+        'distribution':    'gennorm',
+        'default_include': False,
+        'label':           r'$M_\mathrm{eff}$ (GeV)',
+        'desc':            'Effective mass: H_T + MET, fitted in its logarithm.',
+    },
+
     # ── Derived: hemiMass2 / hemiMass1 ────────────────────────────────────────
     # Not a TSV column; computed from samples.  GUI-only; not regressionable.
     'mass2/mass1': {
