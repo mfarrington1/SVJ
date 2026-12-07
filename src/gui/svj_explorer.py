@@ -55,7 +55,7 @@ _META_PATH   = helpers.DEFAULT_SCAN_DIR / 'svj_scan_meta.json'
 # Per-parameter slider step sizes (used when building dynamic sliders)
 _PARAM_STEPS = {
     'mZ': 50.0, 'mRho': 0.5, 'mq': 0.1,
-    'rinv_pion': 0.01, 'rinv_rho': 0.01,
+    'rinv_pion': 0.01, 'rinv_rho': 0.01, 'rinv': 0.01,
     'alphaD': 0.01, 'Brmu': 0.01,
     'jetR': 0.1, 'mPi': 0.1, 'LambdaDQCD': 0.1,
     'mPiOverLambda': 0.02,
@@ -69,6 +69,7 @@ _PARAM_LABELS = {
     'mq':            'mq (GeV)',
     'rinv_pion':     'rinv_pion',
     'rinv_rho':      'rinv_rho',
+    'rinv':          'rinv',
     'alphaD':        'alphaD',
     'Brmu':          'Brmu',
     'jetR':          'jetR',
@@ -647,11 +648,18 @@ def show(n_samples=10_000, scan_dir=None):
     _all_widgets += w_cuts + [w_reset_cuts]
 
     # ── Figure ────────────────────────────────────────────────────────────────
-    fig = plt.figure(figsize=(12, 12))
+    # A scan whose observables the background cache lacks (e.g. the classifier
+    # scans) would leave the whole third row as an empty panel, so it is dropped.
+    has_background_row = _load_background_once()[0] is not None
+    # Created with interactive mode off so ipympl does not display the canvas
+    # as its own output at the end of the cell; it is placed under the controls
+    # in the layout below instead, which keeps the plots next to the sliders.
+    with plt.ioff():
+        fig = plt.figure(figsize=(12, 12) if has_background_row else (12, 8))
     fig.canvas.header_visible = False
-    gs  = gridspec.GridSpec(3, 3, figure=fig,
+    gs  = gridspec.GridSpec(3 if has_background_row else 2, 3, figure=fig,
                             width_ratios=[1, 1, 0.06],
-                            height_ratios=[0.8, 1, 1],
+                            height_ratios=[0.8, 1, 1] if has_background_row else [0.8, 1],
                             hspace=0.45, wspace=0.35)
     ax_xmarg = fig.add_subplot(gs[0, 0])
     ax_ymarg = fig.add_subplot(gs[0, 1])
@@ -661,8 +669,8 @@ def show(n_samples=10_000, scan_dir=None):
     # Third row: the Standard-Model background.  Static — no physics slider
     # changes it — so it is drawn from the cached weighted sample every redraw
     # with only the cut mask re-applied.
-    ax_bkg    = fig.add_subplot(gs[2, :2])
-    ax_cbar_b = fig.add_subplot(gs[2, 2])
+    ax_bkg    = fig.add_subplot(gs[2, :2]) if has_background_row else None
+    ax_cbar_b = fig.add_subplot(gs[2, 2]) if has_background_row else None
 
     _rng = np.random.default_rng()
 
@@ -722,10 +730,11 @@ def show(n_samples=10_000, scan_dir=None):
             # nothing: the significance would look valid while belonging to a
             # different slider position.  Clear both instead.
             _state['b_mask'] = None
-            ax_bkg.cla()
-            ax_bkg.set_title('Standard-Model background', fontsize=10)
-            ax_cbar_b.cla()
-            ax_cbar_b.axis('off')
+            if has_background_row:
+                ax_bkg.cla()
+                ax_bkg.set_title('Standard-Model background', fontsize=10)
+                ax_cbar_b.cla()
+                ax_cbar_b.axis('off')
             w_sig.value = ('<i style="color:#888; font-family:Times New Roman,serif">'
                            'no significance: too few model events to plot</i>')
             fig.canvas.draw_idle()
@@ -856,37 +865,38 @@ def show(n_samples=10_000, scan_dir=None):
             w_info.value += cut_html
 
         # ── Background joint (third row): weighted density ───────────────────
-        ax_bkg.cla()
-        if bx is not None:
-            # density=True with weights normalises by total weight x bin area,
-            # so this is a shape directly comparable to the panels above.
-            # Weighting is not optional: the per-sample weights span nine orders
-            # of magnitude, and an unweighted histogram would show whichever
-            # sample has the most rows rather than the most rate.
-            Hb, xeb, yeb = np.histogram2d(bx, by, bins=80, range=[xrng, yrng],
-                                          weights=wb_cut, density=True)
-            Hb_m = np.ma.masked_where(Hb <= 0, Hb)
-            posb = Hb[Hb > 0]
-            nb = (LogNorm(vmin=float(posb.min()) if len(posb) else 1e-10,
-                          vmax=float(posb.max()) if len(posb) else 1.0)
-                  if use_log else None)
-            pcmb = ax_bkg.pcolormesh(xeb, yeb, Hb_m.T, cmap='magma', norm=nb)
-            ax_cbar_b.cla()
-            fig.colorbar(pcmb, cax=ax_cbar_b, label='Bkg density')
-            ax_bkg.set_title('Standard-Model background (weighted, all processes)',
-                             fontsize=10)
-            if use_fixed:
-                ax_bkg.set_xlim(xrng)
-                ax_bkg.set_ylim(yrng)
-        else:
-            ax_cbar_b.cla()
-            ax_cbar_b.axis('off')
-            msg = _BKG['error'] or 'background: too few events pass the cuts'
-            ax_bkg.text(0.5, 0.5, msg, ha='center', va='center', fontsize=9,
-                        color='#888', wrap=True, transform=ax_bkg.transAxes)
-            ax_bkg.set_title('Standard-Model background', fontsize=10)
-        ax_bkg.set_xlabel(xlbl, fontsize=10)
-        ax_bkg.set_ylabel(ylbl, fontsize=10)
+        if has_background_row:
+            ax_bkg.cla()
+            if bx is not None:
+                # density=True with weights normalises by total weight x bin area,
+                # so this is a shape directly comparable to the panels above.
+                # Weighting is not optional: the per-sample weights span nine orders
+                # of magnitude, and an unweighted histogram would show whichever
+                # sample has the most rows rather than the most rate.
+                Hb, xeb, yeb = np.histogram2d(bx, by, bins=80, range=[xrng, yrng],
+                                              weights=wb_cut, density=True)
+                Hb_m = np.ma.masked_where(Hb <= 0, Hb)
+                posb = Hb[Hb > 0]
+                nb = (LogNorm(vmin=float(posb.min()) if len(posb) else 1e-10,
+                              vmax=float(posb.max()) if len(posb) else 1.0)
+                      if use_log else None)
+                pcmb = ax_bkg.pcolormesh(xeb, yeb, Hb_m.T, cmap='magma', norm=nb)
+                ax_cbar_b.cla()
+                fig.colorbar(pcmb, cax=ax_cbar_b, label='Bkg density')
+                ax_bkg.set_title('Standard-Model background (weighted, all processes)',
+                                 fontsize=10)
+                if use_fixed:
+                    ax_bkg.set_xlim(xrng)
+                    ax_bkg.set_ylim(yrng)
+            else:
+                ax_cbar_b.cla()
+                ax_cbar_b.axis('off')
+                msg = _BKG['error'] or 'background: too few events pass the cuts'
+                ax_bkg.text(0.5, 0.5, msg, ha='center', va='center', fontsize=9,
+                            color='#888', wrap=True, transform=ax_bkg.transAxes)
+                ax_bkg.set_title('Standard-Model background', fontsize=10)
+            ax_bkg.set_xlabel(xlbl, fontsize=10)
+            ax_bkg.set_ylabel(ylbl, fontsize=10)
 
         _state['b_mask'] = b_mask_full
         _update_significance()
@@ -917,7 +927,12 @@ def show(n_samples=10_000, scan_dir=None):
         n_tot  = len(Xall)
         n_pass = int(_cut_mask(Xall).sum())
         sigma  = normalisation.signal_sigma_pb(mZ, gq)
-        S, sc  = normalisation.signal_counts(sigma, lumi, n_pass, n_tot, mZ=mZ)
+        # A scan of pre-selected events: the model samples are all selected, so
+        # the selection acceptance enters the rate here (see normalisation.selection_acceptance).
+        selection_acceptance = normalisation.selection_acceptance(sp, _load_scan_meta())
+        S, sc  = normalisation.signal_counts(
+            sigma * (1.0 if selection_acceptance is None else selection_acceptance),
+            lumi, n_pass, n_tot, mZ=mZ)
         S_err  = sc['total']
 
         bench = ('&nbsp;<span style="color:#c0392b">benchmark-only</span>'
@@ -951,7 +966,9 @@ def show(n_samples=10_000, scan_dir=None):
                 f'<b>Rate</b> &nbsp; &sigma;={sigma:.3e} pb &nbsp; '
                 f'g<sub>q</sub>={gq:.4f}{bench} &nbsp; '
                 f'BR<sub>dark</sub>={normalisation.br_dark(gq):.3f}<br>'
-                f'&epsilon;<sub>S</sub>={n_pass:,}/{n_tot:,} &nbsp; '
+                + ('' if selection_acceptance is None else
+                   f'pre-selection acceptance={selection_acceptance:.4f} &nbsp; ')
+                + f'&epsilon;<sub>S</sub>={n_pass:,}/{n_tot:,} &nbsp; '
                 f'<b>S={S:,.1f}</b> &plusmn; {S_err:,.1f}'
                 + breakdown)
 
@@ -1042,6 +1059,14 @@ def show(n_samples=10_000, scan_dir=None):
     # ── Validation thread ─────────────────────────────────────────────────────
     def _on_validate(_b):
         scan_point = _get_scan_point()
+
+        # VALIDATE runs this repository's generator from the scan's own cfg keys.
+        # A scan built from external events has neither, so a run here would
+        # simulate a different model and overlay it as if it were the truth.
+        if 'external_events' in _load_scan_meta():
+            w_info.value = ('<span style="color:#c0392b">VALIDATE is not available: this scan was '
+                            'built from external events, which this generator cannot reproduce.</span>')
+            return
 
         for w in _all_widgets:
             w.disabled = True
@@ -1164,7 +1189,12 @@ def show(n_samples=10_000, scan_dir=None):
             border='1px solid #ccc', padding='4px 8px', margin='8px 0px 0px 0px',
             width='370px'))
 
-    display(widgets.HBox(
+    controls = widgets.HBox(
         [left_panel, widgets.VBox([cut_panel, rate_panel])],
-        layout=widgets.Layout(align_items='flex-start', gap='20px')))
+        layout=widgets.Layout(align_items='flex-start', gap='20px'))
+    # Non-interactive backends (scripts, tests) have no canvas widget to embed.
+    if isinstance(fig.canvas, widgets.DOMWidget):
+        display(widgets.VBox([controls, fig.canvas]))
+    else:
+        display(controls)
     update()

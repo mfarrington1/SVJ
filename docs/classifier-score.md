@@ -30,9 +30,9 @@ committed scans and an ordinary `scan_svj.py` run are unaffected.
 
 ```bash
 python src/run_regression/join_classifier_scores.py manifest.tsv --out-dir OUT \
-    --obs clfLogit,leadVisPt,MET,HT --description "what these events are"
+    --obs clfLogit,leadVisPtLog,MET,HTLog --description "what these events are"
 python src/run_regression/fit_raw.py OUT/svj_scan_raw.idx.npz \
-    --scan-npz OUT/svj_scan_axes.npz --obs clfLogit,leadVisPt,MET,HT \
+    --scan-npz OUT/svj_scan_axes.npz --obs clfLogit,leadVisPtLog,MET,HTLog \
     --out-npz OUT/svj_scan.npz --n-workers 1
 ```
 
@@ -53,14 +53,29 @@ events.
 
 **The acceptance is kept.** The fraction of generated events that pass,
 `sum(selection_probability) / n_generated`, is written per grid point to
-`svj_scan_meta.json` as `selection_acceptance`. Every model sample of such a
-scan is a selected event, so a signal yield computed from the samples must be
-multiplied by this fraction; without it the yield is too large by one over the
-acceptance.
+`svj_scan_meta.json` as `selection_acceptance`. The GUI interpolates it and
+multiplies the signal rate by it, and shows it in the rate line. Without it the
+signal yield would be too large by one over the acceptance, since every model
+sample of such a scan is a selected event.
+
+**VALIDATE is off.** The button runs this repository's generator from the
+scan's own configuration keys. A scan built from external events has neither,
+so the GUI refuses instead of overlaying a different model.
 
 **The background panel needs a background with the same columns.** The
 committed background cache has no score, so the panel reports the missing
 observable and the significance line shows the signal yield only.
+
+**Use the fixed-log variants of thresholded observables.** `leadVisPt`, `HT`
+and `Meff` are fitted after a Box-Cox transform whose exponent is fitted per
+grid point. For events selected by a jet-pT or trigger threshold that exponent
+changes sign across the grid (about -1.2 where the spectrum piles up against
+the threshold, +0.9 where it does not), and the linearly interpolated
+parameters then describe no distribution: every model sample of these three
+observables is NaN between such grid points, and the GUI shows nothing for
+them. `leadVisPtLog`, `HTLog` and `MeffLog` fit the same columns in their
+logarithm, which has no fitted exponent, and interpolate. Pass them to `--obs`
+in place of the Box-Cox names.
 
 ## How well a single peak describes a score
 

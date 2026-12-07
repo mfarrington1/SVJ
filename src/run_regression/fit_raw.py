@@ -89,6 +89,32 @@ def _refit_worker(args):
         return fail
 
 
+def stored_column_indices(obs_selection, raw_obs_names):
+    """
+    Column of the raw store that each selected observable is fitted from.
+
+    obs_selection : list of registry names to fit
+    raw_obs_names : list of the names the store's columns were saved under
+
+    A column is saved under the name of the registry entry that was selected
+    when the store was written (scan_svj.py), or under the TSV column name
+    (join_classifier_scores.py).  A registry entry may fit a column that is
+    stored under another name: HTLog fits the HT column in its logarithm.  So
+    each observable takes the stored column of its own name if there is one,
+    and otherwise the stored column named by its registry 'col'.
+
+    Returns a list of ints, one per entry of obs_selection, in that order.
+    Raises KeyError, with the list of names that have no stored column as its
+    argument, if any observable has neither.
+    """
+    stored_name_of = {name: (name if name in raw_obs_names else OBSERVABLES[name]['col'])
+                      for name in obs_selection}
+    names_without_column = [name for name in obs_selection if stored_name_of[name] not in raw_obs_names]
+    if names_without_column:
+        raise KeyError(names_without_column)
+    return [raw_obs_names.index(stored_name_of[name]) for name in obs_selection]
+
+
 # ── NPZ writer (mirrors scan_svj._save without requiring ScanConfig) ──────────
 
 def _save_refit(out_file, axis_names, axis_vals_dict,
@@ -249,12 +275,12 @@ def main():
     # subset re-fit silently reads the first len(obs_selection) saved columns,
     # which are almost never the ones asked for.
     if raw_obs_names is not None:
-        missing = [n for n in obs_selection if n not in raw_obs_names]
-        if missing:
-            print(f"Error: raw store has no column for: {missing}")
+        try:
+            cols = stored_column_indices(obs_selection, raw_obs_names)
+        except KeyError as error:
+            print(f"Error: raw store has no column for: {error.args[0]}")
             print(f"       stored observables ({len(raw_obs_names)}): {raw_obs_names}")
             sys.exit(1)
-        cols = [raw_obs_names.index(n) for n in obs_selection]
     else:
         # Legacy store with no recorded names: fall back to the old positional
         # assumption, which is only correct for a full re-fit in saved order.
