@@ -21,6 +21,7 @@ import warnings
 from pathlib import Path
 
 import numpy as np
+from scipy.interpolate import RegularGridInterpolator
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -295,6 +296,33 @@ def counts(w_fb, mask, lumi_fb):
 # their own noise and only the 2500 GeV point is even marginally significant.
 # Tightening it means more events per validation mass, not a cleverer spline.
 SIGMA_INTERP_REL_BOUND = 0.016
+
+
+def selection_acceptance(scan_point, meta):
+    """
+    Fraction of generated events that pass the selection already applied to the
+    events behind a scan, at scan_point, or None if the scan has none.
+
+    scan_point : dict axis name -> value; must hold every axis of the scan and
+                 lie inside the grid (a point outside raises ValueError)
+    meta       : the scan meta dict.  A scan built from external events
+                 (run_regression/join_classifier_scores.py) holds only events
+                 that passed a selection, and records the passing fraction per
+                 grid point as meta['selection_acceptance'], a nested list whose
+                 i-th index runs over the i-th axis of meta['scan_axes'].  It is
+                 interpolated linearly in the axis values, like the fit
+                 parameters.
+
+    The model samples of such a scan are all selected events, so the rate must
+    be multiplied by this fraction; without it S is too large by 1/acceptance.
+    """
+    if 'selection_acceptance' not in meta:
+        return None
+    axis_names = list(meta['scan_axes'])
+    interpolator = RegularGridInterpolator(
+        tuple(np.asarray(meta['scan_axes'][name], dtype=float) for name in axis_names),
+        np.asarray(meta['selection_acceptance'], dtype=float), method='linear')
+    return float(interpolator([[scan_point[name] for name in axis_names]])[0])
 
 
 def signal_sigma_rel_err_mc(mZ, doc=None):

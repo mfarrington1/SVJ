@@ -53,10 +53,14 @@ events.
 
 **The acceptance is kept.** The fraction of generated events that pass,
 `sum(selection_probability) / n_generated`, is written per grid point to
-`svj_scan_meta.json` as `selection_acceptance`. Every model sample of such a
-scan is a selected event, so a signal yield computed from the samples must be
-multiplied by this fraction; without it the yield is too large by one over the
-acceptance.
+`svj_scan_meta.json` as `selection_acceptance`. The GUI interpolates it and
+multiplies the signal rate by it, and shows it in the rate line. Without it the
+signal yield would be too large by one over the acceptance, since every model
+sample of such a scan is a selected event.
+
+**VALIDATE is off.** The button runs this repository's generator from the
+scan's own configuration keys. A scan built from external events has neither,
+so the GUI refuses instead of overlaying a different model.
 
 **The background panel needs a background with the same columns.** The
 committed background cache has no score, so the panel reports the missing

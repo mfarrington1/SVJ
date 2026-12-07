@@ -55,7 +55,7 @@ _META_PATH   = helpers.DEFAULT_SCAN_DIR / 'svj_scan_meta.json'
 # Per-parameter slider step sizes (used when building dynamic sliders)
 _PARAM_STEPS = {
     'mZ': 50.0, 'mRho': 0.5, 'mq': 0.1,
-    'rinv_pion': 0.01, 'rinv_rho': 0.01,
+    'rinv_pion': 0.01, 'rinv_rho': 0.01, 'rinv': 0.01,
     'alphaD': 0.01, 'Brmu': 0.01,
     'jetR': 0.1, 'mPi': 0.1, 'LambdaDQCD': 0.1,
     'mPiOverLambda': 0.02,
@@ -69,6 +69,7 @@ _PARAM_LABELS = {
     'mq':            'mq (GeV)',
     'rinv_pion':     'rinv_pion',
     'rinv_rho':      'rinv_rho',
+    'rinv':          'rinv',
     'alphaD':        'alphaD',
     'Brmu':          'Brmu',
     'jetR':          'jetR',
@@ -917,7 +918,12 @@ def show(n_samples=10_000, scan_dir=None):
         n_tot  = len(Xall)
         n_pass = int(_cut_mask(Xall).sum())
         sigma  = normalisation.signal_sigma_pb(mZ, gq)
-        S, sc  = normalisation.signal_counts(sigma, lumi, n_pass, n_tot, mZ=mZ)
+        # A scan of pre-selected events: the model samples are all selected, so
+        # the selection acceptance enters the rate here (see normalisation.selection_acceptance).
+        selection_acceptance = normalisation.selection_acceptance(sp, _load_scan_meta())
+        S, sc  = normalisation.signal_counts(
+            sigma * (1.0 if selection_acceptance is None else selection_acceptance),
+            lumi, n_pass, n_tot, mZ=mZ)
         S_err  = sc['total']
 
         bench = ('&nbsp;<span style="color:#c0392b">benchmark-only</span>'
@@ -951,7 +957,9 @@ def show(n_samples=10_000, scan_dir=None):
                 f'<b>Rate</b> &nbsp; &sigma;={sigma:.3e} pb &nbsp; '
                 f'g<sub>q</sub>={gq:.4f}{bench} &nbsp; '
                 f'BR<sub>dark</sub>={normalisation.br_dark(gq):.3f}<br>'
-                f'&epsilon;<sub>S</sub>={n_pass:,}/{n_tot:,} &nbsp; '
+                + ('' if selection_acceptance is None else
+                   f'pre-selection acceptance={selection_acceptance:.4f} &nbsp; ')
+                + f'&epsilon;<sub>S</sub>={n_pass:,}/{n_tot:,} &nbsp; '
                 f'<b>S={S:,.1f}</b> &plusmn; {S_err:,.1f}'
                 + breakdown)
 
@@ -1042,6 +1050,14 @@ def show(n_samples=10_000, scan_dir=None):
     # ── Validation thread ─────────────────────────────────────────────────────
     def _on_validate(_b):
         scan_point = _get_scan_point()
+
+        # VALIDATE runs this repository's generator from the scan's own cfg keys.
+        # A scan built from external events has neither, so a run here would
+        # simulate a different model and overlay it as if it were the truth.
+        if 'external_events' in _load_scan_meta():
+            w_info.value = ('<span style="color:#c0392b">VALIDATE is not available: this scan was '
+                            'built from external events, which this generator cannot reproduce.</span>')
+            return
 
         for w in _all_widgets:
             w.disabled = True
