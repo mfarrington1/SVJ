@@ -30,9 +30,9 @@ committed scans and an ordinary `scan_svj.py` run are unaffected.
 
 ```bash
 python src/run_regression/join_classifier_scores.py manifest.tsv --out-dir OUT \
-    --obs clfLogit,leadVisPt,MET,HT --description "what these events are"
+    --obs clfLogit,leadVisPtLog,MET,HTLog --description "what these events are"
 python src/run_regression/fit_raw.py OUT/svj_scan_raw.idx.npz \
-    --scan-npz OUT/svj_scan_axes.npz --obs clfLogit,leadVisPt,MET,HT \
+    --scan-npz OUT/svj_scan_axes.npz --obs clfLogit,leadVisPtLog,MET,HTLog \
     --out-npz OUT/svj_scan.npz --n-workers 1
 ```
 
@@ -61,6 +61,17 @@ acceptance.
 **The background panel needs a background with the same columns.** The
 committed background cache has no score, so the panel reports the missing
 observable and the significance line shows the signal yield only.
+
+**Use the fixed-log variants of thresholded observables.** `leadVisPt`, `HT`
+and `Meff` are fitted after a Box-Cox transform whose exponent is fitted per
+grid point. For events selected by a jet-pT or trigger threshold that exponent
+changes sign across the grid (about -1.2 where the spectrum piles up against
+the threshold, +0.9 where it does not), and the linearly interpolated
+parameters then describe no distribution: every model sample of these three
+observables is NaN between such grid points, and the GUI shows nothing for
+them. `leadVisPtLog`, `HTLog` and `MeffLog` fit the same columns in their
+logarithm, which has no fitted exponent, and interpolate. Pass them to `--obs`
+in place of the Box-Cox names.
 
 ## How well a single peak describes a score
 
