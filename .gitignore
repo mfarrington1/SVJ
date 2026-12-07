@@ -5,6 +5,7 @@ src/generate_events/svj_regression
 src/generate_events/svj_regression_delphes
 src/generate_events/svj_delphes_test
 src/generate_events/svj_xsec
+src/generate_events/svj_constituent_dump_test
 
 # Locally built PYTHIA / FastJet, if $SVJ_WORK is placed inside a clone.
 # The default is a sibling of the repo, so this is belt-and-braces.
