@@ -689,3 +689,52 @@ class TestPointMassMixture:
         # Both signs should appear (random with high probability over 200 samples)
         assert np.any(result > 0)
         assert np.any(result < 0)
+
+
+# ── External classifier score entries ──────────────────────────────────────────
+
+CLASSIFIER_SCORE_NAMES = ('clfLogit', 'clfLogitJet1', 'clfLogitJet2')
+
+
+class TestClassifierScoreEntries:
+
+    def test_property_not_in_the_default_scan(self):
+        """Property: the scores come from outside the generator, so an ordinary scan must not
+        ask for them.  Catches default_include left True, which would make scan_svj.py look
+        for a clfLogit column in every generator TSV."""
+        for name in CLASSIFIER_SCORE_NAMES:
+            assert name not in DEFAULT_SCAN
+            assert OBSERVABLES[name]['col'] == name
+        validate_scan_selection(list(CLASSIFIER_SCORE_NAMES))
+
+    def test_property_negative_logits_are_inside_the_fit_range(self):
+        """Property: a logit takes either sign and every value must pass the range check.
+        Catches a Box-Cox (or log) pipeline, which would drop every event with a negative score."""
+        logits = np.array([[-12.5], [-1e-6], [0.0], [3.0], [15.0]])
+        for name in CLASSIFIER_SCORE_NAMES:
+            is_in_range, n_discarded = event_valid_mask(logits, [name], {name: 0})
+            assert is_in_range.all()
+            assert n_discarded.sum() == 0
+            assert n_fitted_params(name) == 3            # generalised normal only: no fitted transform
+
+    def test_anchor_fit_recovers_a_generalised_normal(self):
+        """Anchor: 50,000 draws from a generalised normal of shape 2.4, location 4, scale 6.6.
+        Its CDF in closed form is F(x) = 1/2 + sign(x - 4) P(1/2.4, (|x - 4| / 6.6)^2.4) / 2 with
+        P the regularised lower incomplete gamma function: F(-2) = 0.08378, F(4) = 0.5,
+        F(10) = 0.91622.  The fitted CDF must agree within 0.011, five binomial standard
+        deviations at F = 0.5 (5 sqrt(0.25 / 50000)).  The draws use the gamma representation
+        |x - 4| / 6.6 = G^(1/2.4), G ~ Gamma(1/2.4), not scipy's gennorm.
+        Catches a fit in a transformed variable or with a different distribution."""
+        rng = np.random.default_rng(2418)
+        n_draws, shape, location, scale = 50_000, 2.4, 4.0, 6.6
+        distance = scale * rng.gamma(1.0 / shape, 1.0, n_draws) ** (1.0 / shape)
+        draws = location + np.where(rng.random(n_draws) < 0.5, -1.0, 1.0) * distance
+
+        spec = OBSERVABLES['clfLogit']
+        _, fitted_params = fit_observable_col(draws, spec['pipeline'], spec['distribution'])
+        assert len(fitted_params) == 3
+        standard_normal_values = forward_observable_col(np.array([-2.0, 4.0, 10.0]), spec['pipeline'],
+                                                        spec['distribution'], fitted_params)
+        fitted_cdf = st.norm.cdf(standard_normal_values)
+
+        np.testing.assert_allclose(fitted_cdf, [0.08378, 0.5, 0.91622], rtol=0, atol=0.011)

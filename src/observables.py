@@ -583,6 +583,37 @@ OBSERVABLES = {
         'point_mass':      {'value': 0.0, 'tol': 2e-2, 'symmetric': False, 'min_p0': 0.01},
     },
 
+    # ── clfLogit, clfLogitJet1, clfLogitJet2: external classifier scores ─────
+    # Not computed by the generator: joined to its TSV rows from outside by
+    # run_regression/join_classifier_scores.py, so they exist only in raw stores
+    # built that way and are never part of DEFAULT_SCAN.  A logit takes either
+    # sign, which rules out Box-Cox; the identity pipeline with a generalised
+    # normal is the only single-peaked choice the registry offers for it.
+    'clfLogit': {
+        'col':             'clfLogit',
+        'pipeline':        [('identity', {})],
+        'distribution':    'gennorm',
+        'default_include': False,
+        'label':           r'Classifier event score',
+        'desc':            'External event classifier score: sum of the two jet logits.',
+    },
+    'clfLogitJet1': {
+        'col':             'clfLogitJet1',
+        'pipeline':        [('identity', {})],
+        'distribution':    'gennorm',
+        'default_include': False,
+        'label':           r'Classifier score, leading jet',
+        'desc':            'External classifier logit of the leading jet.',
+    },
+    'clfLogitJet2': {
+        'col':             'clfLogitJet2',
+        'pipeline':        [('identity', {})],
+        'distribution':    'gennorm',
+        'default_include': False,
+        'label':           r'Classifier score, subleading jet',
+        'desc':            'External classifier logit of the subleading jet.',
+    },
+
     # ── Derived: hemiMass2 / hemiMass1 ────────────────────────────────────────
     # Not a TSV column; computed from samples.  GUI-only; not regressionable.
     'mass2/mass1': {
